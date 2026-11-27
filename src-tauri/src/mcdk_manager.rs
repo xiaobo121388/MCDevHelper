@@ -310,7 +310,7 @@ impl McdkManager {
             if !allowed(&store, generation)? {
                 return Ok(false);
             }
-            store.stage(&candidate, file.path())?;
+            let candidate = store.stage_download(candidate, file.path())?;
             store.activate(&candidate)?;
             Ok(true)
         })

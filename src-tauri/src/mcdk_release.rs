@@ -1,4 +1,7 @@
-use mcdh_core::{CoreError, Result, mcdk::McdkVersion};
+use mcdh_core::{
+    CoreError, Result,
+    mcdk::{McdkVersion, WINDOWS_ZIP},
+};
 use serde::Deserialize;
 
 #[derive(Deserialize)]
@@ -31,13 +34,14 @@ impl Release {
         if current.is_some_and(|v| v.validate().is_ok_and(|v| v >= parsed)) {
             return Ok(None);
         }
-        let matches: Vec<_> = self
-            .assets
-            .into_iter()
-            .filter(|a| a.name == "mcdk.exe")
-            .collect();
+        let name = if self.assets.iter().any(|a| a.name == WINDOWS_ZIP) {
+            WINDOWS_ZIP
+        } else {
+            "mcdk.exe"
+        };
+        let matches: Vec<_> = self.assets.into_iter().filter(|a| a.name == name).collect();
         if matches.len() != 1 {
-            return Err(invalid("MCDK Release 缺少唯一的 mcdk.exe 资产"));
+            return Err(invalid("MCDK Release 缺少可唯一识别的 Windows x64 安装包"));
         }
         let asset = matches.into_iter().next().unwrap();
         let digest = asset
@@ -51,6 +55,7 @@ impl Release {
             asset_name: asset.name,
             size: asset.size,
             sha256: digest.to_ascii_lowercase(),
+            members: Default::default(),
         };
         if candidate.download_url()? != asset.browser_download_url {
             return Err(invalid("MCDK 下载地址不属于预期的官方 Release"));
@@ -75,6 +80,25 @@ mod tests {
         serde_json::from_value::<Release>(value)
             .unwrap()
             .candidate(Some(&McdkVersion::bundled()))
+    }
+
+    #[test]
+    fn selects_the_windows_archive_not_the_stdio_bridge_or_a_duplicate() {
+        let mut value = fixture();
+        let mut zip = value["assets"][0].clone();
+        zip["name"] = json!(WINDOWS_ZIP);
+        zip["browser_download_url"] = json!(format!(
+            "{}v2.0.0/{WINDOWS_ZIP}",
+            mcdh_core::mcdk::DOWNLOAD_ROOT
+        ));
+        value["assets"][0]["name"] = json!("mcdk_stdio_bridge.exe");
+        value["assets"].as_array_mut().unwrap().push(zip.clone());
+        assert_eq!(
+            candidate(value.clone()).unwrap().unwrap().asset_name,
+            WINDOWS_ZIP
+        );
+        value["assets"].as_array_mut().unwrap().push(zip);
+        assert!(candidate(value).is_err());
     }
 
     #[test]

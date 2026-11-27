@@ -15,10 +15,12 @@ function Read-Sha256([string]$Path) {
 }
 
 function Assert-McdkBinary([string]$Path) {
-    $file = Get-Item -LiteralPath $Path
-    if ($file.Length -ne $manifest.size) { throw "Bundled MCDK size mismatch." }
-    $hash = Read-Sha256 $Path
-    if ($hash -ne $manifest.sha256) { throw "Bundled MCDK SHA-256 mismatch." }
+    foreach ($member in $manifest.members.PSObject.Properties) {
+        $file = Get-Item -LiteralPath (Join-Path (Split-Path -Parent $Path) $member.Name)
+        if ($file.Length -ne $member.Value.size -or (Read-Sha256 $file.FullName) -ne $member.Value.sha256) {
+            throw "Bundled MCDK member mismatch: $($member.Name)"
+        }
+    }
     $bytes = [IO.File]::ReadAllBytes($Path)
     $offset = [BitConverter]::ToInt32($bytes, 0x3c)
     if ($bytes[0] -ne 0x4d -or $bytes[1] -ne 0x5a -or $offset -lt 0 -or $offset + 26 -gt $bytes.Length) {
@@ -42,8 +44,18 @@ if (-not $VerifyOnly) {
         try {
             $url = "https://github.com/GitHub-Zero123/MCDevTool/releases/download/$($manifest.tag)/$($manifest.asset_name)"
             Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $temporary -TimeoutSec 120
-            Assert-McdkBinary $temporary
-            Move-Item -LiteralPath $temporary -Destination $binary -Force
+            if ((Get-Item -LiteralPath $temporary).Length -ne $manifest.size -or (Read-Sha256 $temporary) -ne $manifest.sha256) {
+                throw "Bundled MCDK archive mismatch."
+            }
+            Add-Type -AssemblyName System.IO.Compression.FileSystem
+            $zip = [IO.Compression.ZipFile]::OpenRead($temporary)
+            try {
+                foreach ($member in $manifest.members.PSObject.Properties) {
+                    $entry = $zip.GetEntry($member.Name)
+                    if (!$entry -or $entry.Length -ne $member.Value.size) { throw "Missing or invalid $($member.Name)" }
+                    [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, (Join-Path $destination $member.Name), $true)
+                }
+            } finally { $zip.Dispose() }
         } finally {
             if (Test-Path -LiteralPath $temporary) { Remove-Item -LiteralPath $temporary }
         }

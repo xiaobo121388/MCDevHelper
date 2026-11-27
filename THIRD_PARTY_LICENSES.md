@@ -516,7 +516,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ~~~
 
-- MCDH bundles MCDevTool MCDK 1.6.1 (BSD-3-Clause) as an unmodified executable from https://github.com/GitHub-Zero123/MCDevTool. See the accompanying mcdk/licenses directory for the full upstream and third-party notices (cpp-mcp, NBT, BinaryStream, zlib, nlohmann/json, cpp-httplib and CLI11).
+- MCDH bundles the unmodified Windows x64 runtime files from MCDevTool MCDK 1.6.5 (BSD-3-Clause), https://github.com/GitHub-Zero123/MCDevTool. See mcdk/licenses for upstream and third-party notices.
 - MCDH does not bundle the Minecraft game executable. It does not copy BDSAddonManager source code.
 - Windows WebView2 is supplied by the operating system and is not redistributed in the portable package.
 - Regenerate and review this manifest whenever a dependency lockfile changes.

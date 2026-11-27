@@ -1,7 +1,12 @@
 {
-  "version": "1.6.1",
-  "tag": "v1.6.1",
-  "asset_name": "mcdk.exe",
-  "size": 2799104,
-  "sha256": "2cd4348c05a1b3855f4397526a9c4c3deea359d2e57f07a61e2669bd5b47349b"
+  "version": "1.6.5",
+  "tag": "v1.6.5",
+  "asset_name": "mcdk_win32_x64.zip",
+  "size": 2593493,
+  "sha256": "d01ee58032ef7d8617c8fb193b48e43921d0f2926252cab6309f838a7f48e1fa",
+  "members": {
+    "mcdk.exe": { "size": 3817984, "sha256": "138761791ae91913e2fdd95eca1ab1d4a6ca214b2eb2de7cfe18e069bf58af29" },
+    "mcdev-lane-shim.dll": { "size": 150528, "sha256": "effd454eacf97a3322c6bf513b247d85c656d57905a0097c0e35ed16eb6c17a0" },
+    "mcdev-tracy-bridge.dll": { "size": 3971584, "sha256": "698801488b44793e65a9b067cd62a01ffd2196ddba287603ad8de846baa3ed27" }
+  }
 }

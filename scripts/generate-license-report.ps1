@@ -87,7 +87,7 @@ $lines.AddRange([string[]](Get-Content -Encoding UTF8 -LiteralPath (Join-Path $r
 $lines.Add('~~~')
 $lines.Add("")
 $mcdk = Get-Content -Encoding UTF8 -Raw -LiteralPath (Join-Path $repoRoot "assets\mcdk\bundled.json") | ConvertFrom-Json
-$lines.Add("- MCDH bundles MCDevTool MCDK $($mcdk.version) (BSD-3-Clause) as an unmodified executable from https://github.com/GitHub-Zero123/MCDevTool. See the accompanying mcdk/licenses directory for the full upstream and third-party notices (cpp-mcp, NBT, BinaryStream, zlib, nlohmann/json, cpp-httplib and CLI11).")
+$lines.Add("- MCDH bundles the unmodified Windows x64 runtime files from MCDevTool MCDK $($mcdk.version) (BSD-3-Clause), https://github.com/GitHub-Zero123/MCDevTool. See mcdk/licenses for upstream and third-party notices.")
 $lines.Add("- MCDH does not bundle the Minecraft game executable. It does not copy BDSAddonManager source code.")
 $lines.Add("- Windows WebView2 is supplied by the operating system and is not redistributed in the portable package.")
 $lines.Add("- Regenerate and review this manifest whenever a dependency lockfile changes.")
