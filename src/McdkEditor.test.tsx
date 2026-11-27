@@ -1,8 +1,8 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-const mocks = vi.hoisted(() => ({ load: vi.fn(), save: vi.fn(), games: vi.fn(), catalog: vi.fn(), preview: vi.fn(), library: vi.fn(), updateLibrary: vi.fn(), launch: vi.fn(), confirm: vi.fn(), close: vi.fn(), open: vi.fn() }));
+const mocks = vi.hoisted(() => ({ load: vi.fn(), save: vi.fn(), games: vi.fn(), catalog: vi.fn(), preview: vi.fn(), library: vi.fn(), updateLibrary: vi.fn(), launch: vi.fn(), blank: vi.fn(), confirm: vi.fn(), close: vi.fn(), open: vi.fn() }));
 vi.mock("./mcdkEditorApi", async importOriginal => ({ ...await importOriginal<typeof import("./mcdkEditorApi")>(), editorApi: mocks }));
-vi.mock("./api", () => ({ api: { launchGame: mocks.launch }, errorMessage: (e: unknown) => e instanceof Error ? e.message : String(e) }));
+vi.mock("./api", () => ({ api: { launchGame: mocks.launch, launchBlankGame: mocks.blank }, errorMessage: (e: unknown) => e instanceof Error ? e.message : String(e) }));
 vi.mock("./windows", () => ({ nativeWindows: false, confirmAction: mocks.confirm }));
 vi.mock("@tauri-apps/plugin-dialog", () => ({ open: mocks.open }));
 import { McdkEditor } from "./McdkEditor";
@@ -104,6 +104,21 @@ describe("MCDK visual configuration", () => {
     mount(); await ready(); tab("Mod 目录"); fireEvent.click(screen.getByRole("checkbox", { name: "热重载" }));
     fireEvent.click(screen.getByRole("button", { name: "保存" })); await screen.findByText("配置已保存");
     expect(mocks.save.mock.calls[0][2][0].value[0]).toEqual({ path: "./", enabled: true, hot_reload: false, extra: 7 });
+  });
+  it("launches another instance with saved settings while the component is read-only", async () => {
+    render(<McdkEditor componentId="test" onClose={mocks.close} running canLaunch supportsLanes />); await ready();
+    expect(screen.getByRole("textbox", { name: "玩家名称" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "再开一个实例" }));
+    await screen.findByText("新实例启动请求已提交");
+    expect(mocks.launch).toHaveBeenCalledWith("test"); expect(mocks.save).not.toHaveBeenCalled();
+  });
+  it("starts blank with the selected game and leaves unsaved changes untouched", async () => {
+    render(<McdkEditor componentId="test" onClose={mocks.close} canLaunch supportsLanes />); await ready();
+    fireEvent.change(screen.getByRole("textbox", { name: "游戏程序" }), { target: { value: "D:/Other/Game.exe" } });
+    fireEvent.click(screen.getByRole("button", { name: "启动空白游戏" }));
+    await screen.findByText("空白游戏启动请求已提交");
+    expect(mocks.blank).toHaveBeenCalledWith("D:/Other/Game.exe", "test");
+    expect(screen.getByText("有未保存的修改")).toBeInTheDocument(); expect(mocks.save).not.toHaveBeenCalled();
   });
   it("shows running configurations read-only", async () => {
     render(<McdkEditor componentId="test" onClose={mocks.close} running canLaunch />); await ready();

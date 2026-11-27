@@ -89,7 +89,7 @@ async function browserTest() {
               if (command === "plugin:window|is_maximized") return false;
               if (command.startsWith("plugin:window|")) return null;
               if (command === "get_settings") return { theme, color_preset: "fluent", developer_nickname: "QA", developer_account: "test", developer_user_id: "0" };
-              if (command === "mcdk_status") return { available: true, phase: "idle", auto_update: false };
+              if (command === "mcdk_status") return { available: true, phase: "idle", auto_update: false, sessions: [], supports_lanes: true };
               if (command === "get_mcdk_config") return structuredClone(snapshot);
               if (command === "get_mcdk_game_installations") return { warnings: [], installations: ["3.10.0.448891", "3.10.0.436581", "3.9.0.401155"].map(version => ({ version, source: "mcstudio", path: "D:/MCStudioDownload/game/MinecraftPE_Netease/" + version + "/Minecraft.Windows.exe" })) };
               if (command === "save_mcdk_config") {
@@ -106,7 +106,7 @@ async function browserTest() {
                 ...["Ari", "Efe", "Kai", "Makena", "Noor", "Sunny", "Zuri"].map(name => ({ name, path: "D:/Game/" + name + ".png", texture: name + ".png", slim: true, kind: "vanilla" })),
                 { name: "4D测试皮肤", path: "D:/4D/skin.zip", texture: "skin.zip", slim: false, kind: "netease4d" },
               ] };
-              if (command === "launch_component_game") throw new Error("QA must never launch a game");
+              if (["launch_component_game", "launch_blank_game"].includes(command)) throw new Error("QA must never launch a game");
               return null;
             },
           };

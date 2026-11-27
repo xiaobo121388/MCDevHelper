@@ -1,7 +1,11 @@
-import { Download, LoaderCircle, Play, RefreshCw } from "lucide-react";
+import { AppWindow, Download, LoaderCircle, Play, RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, desktop, errorMessage } from "./api";
 import type { McdkStatus } from "./types";
+
+function launchAllowed(status: McdkStatus | null) {
+  return !!status?.available && (status.sessions.length === 0 || (status.supports_lanes && status.sessions.every(s => !!s.lane)));
+}
 
 export function useMcdk(onNotice: (message: string) => void) {
   const [status, setStatus] = useState<McdkStatus | null>(null);
@@ -48,16 +52,14 @@ export function useMcdk(onNotice: (message: string) => void) {
     return () => { active = false; unlisten?.(); };
   }, [accept]);
 
-  const launch = async (id: string) => {
+  const launch = async (id: string | null) => {
     const current = currentStatus.current;
-    if (pending.current || !desktop || !current || current.session
-      || !current.available) return;
+    if (pending.current || !desktop || !launchAllowed(current) || (id === null && !current?.supports_lanes)) return;
     pending.current = true;
     revision.current += 1;
-    setLaunching(id);
+    setLaunching(id ?? "blank");
     try {
-      const session = await api.launchGame(id);
-      if (currentStatus.current) accept({ ...currentStatus.current, session });
+      if (id === null) await api.launchBlankGame(); else await api.launchGame(id);
       onNotice("已打开 MCDK 启动器");
     } catch (cause) { onNotice(errorMessage(cause)); }
     finally { await refresh(); pending.current = false; setLaunching(null); }
@@ -71,17 +73,18 @@ export function useMcdk(onNotice: (message: string) => void) {
     }
     catch (cause) { await refresh(); setError(errorMessage(cause)); }
   };
-  return { status, launching, error, launch, update, refresh };
+  const count = (id: string) => status?.sessions.filter(s => s.component_id === id).length ?? 0;
+  return { status, launching, error, launch, update, refresh, count, canLaunch: launchAllowed(status) && !launching };
 }
 
 export type McdkController = ReturnType<typeof useMcdk>;
 
 export function LaunchGameButton({ componentId, name, mcdk, disabled = false }: { componentId: string; name: string; mcdk: McdkController; disabled?: boolean }) {
-  const session = mcdk.status?.session;
-  const running = session?.component_id === componentId;
+  const running = mcdk.count(componentId) > 0;
   const waiting = mcdk.launching === componentId;
-  const busy = disabled || !desktop || !!mcdk.launching || !!session;
-  const title = running ? "MCDK 会话运行中" : session ? "请先退出正在运行的 MCDK 会话" : "启动游戏";
+  const busy = disabled || !desktop || !mcdk.canLaunch;
+  const title = running ? (mcdk.canLaunch ? "再开一个实例" : "MCDK 会话运行中")
+    : mcdk.status?.sessions.some(s => !s.lane) ? "请先退出未隔离的旧版会话" : "启动游戏";
   return <button className={running ? "launch-game active" : "launch-game"} title={title}
     aria-label={"启动游戏 " + name} aria-busy={waiting}
     disabled={busy || !mcdk.status?.available}
@@ -114,12 +117,16 @@ export function McdkSettings({ mcdk }: { mcdk: McdkController }) {
     <div className="mcdk-status" role="status">{status ? (status.last_checked_at ? phaseText[status.phase] : "尚未检查更新") : "正在读取状态"}{status?.latest_version && " · v" + status.latest_version}</div>
     {status?.phase === "downloading" && <progress aria-label="MCDK 下载进度" max={100} value={percent} />}
     {status?.last_checked_at && <p className="mcdk-checked">最近检查：{new Date(status.last_checked_at).toLocaleString()}</p>}
-    {status?.session && <p className="mcdk-session">{"运行中 · v" + status.session.version} · PID {status.session.pid}</p>}
+    {!!status?.sessions.length && <div><p>运行中 · {status.sessions.length} 个实例</p><ul className="mcdk-sessions">{status.sessions.map(s => <li key={`${s.pid}:${s.created_at}`}>
+      <strong title={s.component_path}>{s.component_id ? s.component_path.split(/[\\/]/).filter(Boolean).pop() : "空白游戏"}</strong><span>{s.lane ?? "未隔离"} · v{s.version} · PID {s.pid}</span>
+    </li>)}</ul></div>}
+    {status?.sessions.some(s => !s.lane) && <p>旧版会话未隔离，退出后才能启动其他实例。</p>}
     {(mcdk.error || status?.error) && <p className="mcdk-error" role="alert">{mcdk.error || status?.error}</p>}
     <div className="mcdk-actions">
       <label className="mcdk-toggle"><input type="checkbox" role="switch" aria-label="MCDK 自动更新" checked={status?.auto_update ?? true} disabled={!status || saving} onChange={(event) => void toggle(event.target.checked)} /><span>自动更新</span></label>
       <div><button className="button secondary" disabled={!desktop || working} onClick={() => void run(api.checkMcdkUpdate)}><RefreshCw size={15} className={status?.phase === "checking" ? "mcdk-spin" : undefined} />检查更新</button>
         {status?.latest_version && <button className="button secondary" disabled={working} onClick={() => void run(api.installMcdkUpdate)}><Download size={15} />立即更新</button>}</div>
     </div>
+    <div><button className="button secondary" disabled={!desktop || !mcdk.canLaunch || !status?.supports_lanes} onClick={() => void mcdk.launch(null)}><AppWindow size={15} />启动空白游戏</button></div>
   </div>;
 }

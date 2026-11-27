@@ -1,5 +1,5 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { Boxes, Globe2, Keyboard, LoaderCircle, Monitor, Play, RefreshCw, Save, Settings2, Shirt, X } from "lucide-react";
+import { AppWindow, Boxes, Globe2, Keyboard, LoaderCircle, Monitor, Play, RefreshCw, Save, Settings2, Shirt, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { api, errorMessage } from "./api";
 import { confirmAction, nativeWindows } from "./windows";
@@ -14,7 +14,7 @@ const tabs = [
   { id: "window", label: "窗口", icon: Monitor }, { id: "debug", label: "调试", icon: Keyboard },
 ] as const;
 
-export function McdkEditor({ componentId, onClose, running = false, canLaunch = false }: { componentId: string; onClose: () => void; running?: boolean; canLaunch?: boolean }) {
+export function McdkEditor({ componentId, onClose, running = false, canLaunch = false, supportsLanes = false }: { componentId: string; onClose: () => void; running?: boolean; canLaunch?: boolean; supportsLanes?: boolean }) {
   const [snapshot, setSnapshot] = useState<ConfigSnapshot | null>(null);
   const [edits, setEdits] = useState<Record<string, ConfigEdit>>({});
   const [tab, setTab] = useState<string>("launch");
@@ -88,6 +88,15 @@ export function McdkEditor({ componentId, onClose, running = false, canLaunch = 
     const submitter = (event.nativeEvent as SubmitEvent).submitter;
     void save(submitter instanceof HTMLButtonElement && submitter.value === "launch");
   };
+  const launchOnly = async (blank: boolean) => {
+    if (locked || !canLaunch || !supportsLanes) return;
+    setBusy(true); setError(""); setNotice("");
+    try {
+      if (blank) await api.launchBlankGame(String(data.game_executable_path ?? "") || undefined, componentId);
+      else await api.launchGame(componentId);
+      setNotice(blank ? "空白游戏启动请求已提交" : "新实例启动请求已提交");
+    } catch (e) { setError(errorMessage(e)); } finally { setBusy(false); }
+  };
   const form = useRef<HTMLFormElement>(null);
   useEffect(() => {
     const handler = (event: KeyboardEvent) => { if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s") { event.preventDefault(); if (!locked && !running && dirty) form.current?.requestSubmit(); } };
@@ -98,7 +107,9 @@ export function McdkEditor({ componentId, onClose, running = false, canLaunch = 
     <div className="mcdk-editor-toolbar"><span role="status" className={dirty ? "mcdk-save-status is-dirty" : "mcdk-save-status"}>{loading ? "正在加载" : running ? "游戏运行中 · 只读" : dirty ? "有未保存的修改" : snapshot?.revision ? "已保存" : "新配置"}</span><div>
       <button type="button" title="重新加载配置" aria-label="重新加载配置" disabled={locked || loading} onClick={() => void reload()}><RefreshCw size={16} /></button>
       <button type="submit" className="button secondary" disabled={locked || loading || running || !snapshot || (!dirty && !!snapshot.revision)}>{busy ? <LoaderCircle size={16} className="spin" /> : <Save size={16} />}保存</button>
-      <button type="submit" value="launch" className="button primary" disabled={locked || loading || running || !snapshot || !canLaunch}><Play size={16} />保存并启动</button>
+      {supportsLanes && <button type="button" className="button secondary" disabled={locked || loading || !canLaunch} onClick={() => void launchOnly(true)}><AppWindow size={16} />启动空白游戏</button>}
+      {running && supportsLanes ? <button type="button" className="button primary" title="使用已保存的组件配置" disabled={locked || !canLaunch} onClick={() => void launchOnly(false)}><Play size={16} />再开一个实例</button> :
+        <button type="submit" value="launch" className="button primary" disabled={locked || loading || running || !snapshot || !canLaunch}><Play size={16} />保存并启动</button>}
     </div></div>
     {error && <div className="mcdk-editor-error" role="alert">{error}</div>}{notice && <div className="mcdk-editor-notice" role="status">{notice}</div>}
     <div className="mcdk-editor-body"><nav className="mcdk-editor-tabs" aria-label="配置分类">{tabs.map(({ id, label, icon: Icon }) => <button type="button" key={id} aria-current={tab === id ? "page" : undefined} onClick={() => setTab(id)}><Icon size={17} /><span>{label}</span></button>)}</nav>

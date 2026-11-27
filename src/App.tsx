@@ -280,7 +280,7 @@ export function App() {
   const dismissStartupDialog = () => setStartupDialogs((current) => current.slice(1));
 
   return (
-    <><WindowChrome busy={!!quickExport.busyId} status={quickExport.busyId ? quickExport.status : loading ? "正在扫描组件" : mcdk.status?.session ? "游戏会话运行中" : "本地工作区"} onError={setNotice} /><div className="app-shell" inert={updater.progress ? true : undefined}>
+    <><WindowChrome busy={!!quickExport.busyId} status={quickExport.busyId ? quickExport.status : loading ? "正在扫描组件" : mcdk.status?.sessions.length ? `${mcdk.status.sessions.length} 个游戏实例运行中` : "本地工作区"} onError={setNotice} /><div className="app-shell" inert={updater.progress ? true : undefined}>
       <aside className="sidebar">
         <div className="brand">
           <span className="brand-mark"><img src={appIcon} alt="" /></span>
@@ -349,7 +349,7 @@ export function App() {
       {modal === "import" && <ImportDialog onClose={() => setModal(null)} onDone={(message, operation) => { setModal(null); void done(message, operation, false); }} />}
       {modal === "settings" && <SettingsDialog updater={updater} mcdk={mcdk} settings={settings} onSettings={setSettings} onClose={() => setModal(null)} onChanged={() => void refresh()} onNotice={setNotice} onOpenPluginPanel={(request) => { setModal(null); openPluginPanel(request); }} />}
       {modal === "warnings" && <WarningsDialog warnings={result.warnings} sources={result.sources} ignoredKeys={ignoredWarningKeys} onIgnore={setWarningIgnored} onRemoveSource={removeWarningSource} onClose={() => setModal(null)} onNotice={setNotice} />}
-      {selected && <ComponentDialog component={selected} running={mcdk.status?.session?.component_id === selected.id} onClose={() => setSelected(null)} onDone={(message, operation, refreshAfter) => {
+      {selected && <ComponentDialog component={selected} running={mcdk.count(selected.id) > 0} onClose={() => setSelected(null)} onDone={(message, operation, refreshAfter) => {
         setSelected(null);
         const updated = operation.component;
         if (!refreshAfter) {
@@ -491,7 +491,7 @@ function ComponentCard({ component, pluginActions, mcdk, settings, quickExport, 
       <div className="tag-row">{component.tags.length ? component.tags.map((value) => <span key={value}><Hash size={11} />{value}</span>) : <em>暂无标签</em>}</div>
       <footer>
         <span>{formatDate(component.modified_at)} · {formatBytes(component.size_bytes)}</span>
-        <div>{pluginActions}<LaunchGameButton componentId={component.id} name={component.name} mcdk={mcdk} disabled={!!quickExport.busyId} /><button title="打开目录" onClick={() => void openDirectory()}><FolderOpen size={16} /></button><button title="用 VS Code 打开" onClick={() => void openCode()}><Code2 size={16} /></button><QuickExportButton component={component} settings={settings} controller={quickExport} running={mcdk.status?.session?.component_id === component.id} /></div>
+        <div>{pluginActions}<LaunchGameButton componentId={component.id} name={component.name} mcdk={mcdk} disabled={!!quickExport.busyId} /><button title="打开目录" onClick={() => void openDirectory()}><FolderOpen size={16} /></button><button title="用 VS Code 打开" onClick={() => void openCode()}><Code2 size={16} /></button><QuickExportButton component={component} settings={settings} controller={quickExport} running={mcdk.count(component.id) > 0} /></div>
       </footer>
     </article>
   );

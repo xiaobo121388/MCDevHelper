@@ -166,14 +166,14 @@ fn active_managed_game_blocks_config_writes() {
         .write(
             SESSION_KEY,
             &SessionState {
-                session: Some(McdkSession {
-                    component_id: id.clone(),
+                sessions: vec![McdkSession {
+                    component_id: Some(id.clone()), lane: None,
                     component_path: path.parent().unwrap().into(),
                     executable: process.executable,
                     created_at: process.created_at,
                     pid: std::process::id(),
                     version: "1.6.1".into(),
-                }),
+                }],
                 last_exit: None,
             },
         )

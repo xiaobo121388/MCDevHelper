@@ -73,6 +73,11 @@ impl McdkVersion {
         self.validate()?;
         Ok(format!("{DOWNLOAD_ROOT}{}/{}", self.tag, self.asset_name))
     }
+
+    pub fn supports_lanes(&self) -> bool {
+        self.members.contains_key("mcdev-lane-shim.dll")
+            && self.validate().is_ok_and(|v| v >= Version::new(1, 6, 5))
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -2295,10 +2295,10 @@ mod tests {
         let id = index.component_id(&created.actual_path).unwrap();
         let component = service.get_component(&id).unwrap();
         let process = inspect_process(std::process::id()).unwrap().unwrap();
-        crate::mcdk::McdkStore::new(index.clone()).write(SESSION_KEY, &SessionState { session: Some(McdkSession {
-            component_id: component.id.clone(), component_path: component.path.clone(), executable: process.executable,
+        crate::mcdk::McdkStore::new(index.clone()).write(SESSION_KEY, &SessionState { sessions: vec![McdkSession {
+            component_id: Some(component.id.clone()), lane: None, component_path: component.path.clone(), executable: process.executable,
             version: "1.6.1".into(), pid: std::process::id(), created_at: process.created_at,
-        }), last_exit: None }).unwrap();
+        }], last_exit: None }).unwrap();
         assert!(service.delete_component(&component.id).is_err());
         assert!(service.move_component(&MoveComponentRequest { component_id: component.id.clone(), destination: temp.path().into(), mcs_compatible: false }).is_err());
         assert!(service.regenerate_manifest_uuids(&component.id).is_err());

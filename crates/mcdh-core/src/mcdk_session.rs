@@ -8,7 +8,9 @@ pub const SESSION_KEY: &str = "mcdk.session";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct McdkSession {
-    pub component_id: String,
+    pub component_id: Option<String>,
+    #[serde(default)]
+    pub lane: Option<String>,
     pub component_path: PathBuf,
     pub executable: PathBuf,
     pub version: String,
@@ -19,14 +21,30 @@ pub struct McdkSession {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct McdkExit {
     pub id: String,
-    pub component_id: String,
+    pub component_id: Option<String>,
     pub exit_code: Option<u32>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SessionState {
-    pub session: Option<McdkSession>,
+    #[serde(default, alias = "session", deserialize_with = "read_sessions")]
+    pub sessions: Vec<McdkSession>,
     pub last_exit: Option<McdkExit>,
+}
+
+fn read_sessions<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> std::result::Result<Vec<McdkSession>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Stored {
+        Multiple(Vec<McdkSession>),
+        Legacy(Option<McdkSession>),
+    }
+    Ok(match Stored::deserialize(d)? {
+        Stored::Multiple(sessions) => sessions,
+        Stored::Legacy(session) => session.into_iter().collect(),
+    })
 }
 
 pub struct ProcessSnapshot {
@@ -56,18 +74,23 @@ pub fn matches_process(session: &McdkSession, process: &ProcessSnapshot) -> bool
 // The component mutation lock serializes refresh, launch, and protected file changes.
 pub fn refresh_session(store: &McdkStore) -> Result<SessionState> {
     let mut state: SessionState = store.read(SESSION_KEY)?;
-    if let Some(session) = &state.session {
+    let before = state.sessions.len();
+    let mut live = Vec::with_capacity(before);
+    for session in state.sessions.drain(..) {
         let process = inspect_process(session.pid)?;
-        let matching = process.as_ref().filter(|p| matches_process(session, p));
+        let matching = process.as_ref().filter(|p| matches_process(&session, p));
         if matching.is_some_and(|p| p.exit_code.is_none()) {
-            return Ok(state);
+            live.push(session);
+            continue;
         }
         state.last_exit = Some(McdkExit {
             id: format!("{}:{}", session.pid, session.created_at),
             component_id: session.component_id.clone(),
             exit_code: matching.and_then(|p| p.exit_code),
         });
-        state.session = None;
+    }
+    state.sessions = live;
+    if before != state.sessions.len() {
         store.write(SESSION_KEY, &state)?;
     }
     Ok(state)
@@ -75,12 +98,15 @@ pub fn refresh_session(store: &McdkStore) -> Result<SessionState> {
 
 pub fn assert_component_idle(index: &LocalIndex, path: &Path) -> Result<()> {
     let state = refresh_session(&McdkStore::new(index.clone()))?;
-    if let Some(session) = state.session {
-        let target = path_key(&crate::path_utils::canonicalize(path)?);
+    if state.sessions.iter().all(|s| s.component_id.is_none()) {
+        return Ok(());
+    }
+    let target = path_key(&crate::path_utils::canonicalize(path)?);
+    for session in state.sessions.iter().filter(|s| s.component_id.is_some()) {
         let running = path_key(&session.component_path);
         if target == running
             || target.starts_with(&(running.clone() + "\\"))
-            || running.starts_with(&(target + "\\"))
+            || running.starts_with(&(target.clone() + "\\"))
         {
             return Err(CoreError::InvalidInput(
                 "组件正在 MCDK 中运行，请先退出游戏再修改或移动组件".into(),
@@ -175,7 +201,7 @@ mod tests {
             "created_at":"100", "mode":"editor", "launch_directory":"D:/OwnedProfile"
         }))
         .unwrap();
-        assert_eq!(session.component_id, "project");
+        assert_eq!(session.component_id.as_deref(), Some("project"));
         assert_eq!(session.pid, 42);
         assert_eq!(session.executable, PathBuf::from("D:/Tools/host.exe"));
         assert!(matches_process(
@@ -191,7 +217,8 @@ mod tests {
     #[test]
     fn rejects_reused_pids_and_different_executables() {
         let session = McdkSession {
-            component_id: "id".into(),
+            component_id: Some("id".into()),
+            lane: None,
             component_path: "D:/Project".into(),
             executable: "D:/Tools/mcdk.exe".into(),
             version: "1.6.1".into(),
@@ -219,7 +246,8 @@ mod tests {
         let store = McdkStore::new(index.clone());
         let process = inspect_process(std::process::id()).unwrap().unwrap();
         let session = McdkSession {
-            component_id: "running".into(),
+            component_id: Some("running".into()),
+            lane: None,
             component_path: temp.path().to_path_buf(),
             executable: process.executable,
             created_at: process.created_at,
@@ -229,19 +257,31 @@ mod tests {
         store
             .write(
                 SESSION_KEY,
-                &SessionState {
-                    session: Some(session.clone()),
-                    last_exit: None,
-                },
+                &serde_json::json!({"session":session, "last_exit":null}),
             )
             .unwrap();
         let other = McdkStore::new(LocalIndex::open(temp.path().join("db")).unwrap());
-        assert_eq!(refresh_session(&other).unwrap().session, Some(session));
+        assert_eq!(
+            refresh_session(&other).unwrap().sessions,
+            vec![session.clone()]
+        );
         assert!(assert_component_idle(&index, temp.path()).is_err());
         let mut state: SessionState = store.read(SESSION_KEY).unwrap();
-        state.session.as_mut().unwrap().created_at = "reused".into();
+        let blank = McdkSession {
+            component_id: None,
+            lane: Some("blank".into()),
+            ..session.clone()
+        };
+        state.sessions.push(blank.clone());
+        state.sessions.push(session);
+        state.sessions[0].created_at = "reused".into();
+        store.write(SESSION_KEY, &state).unwrap();
+        assert!(assert_component_idle(&index, temp.path()).is_err());
+        let mut state = refresh_session(&other).unwrap();
+        assert_eq!(state.sessions.len(), 2);
+        state.sessions[1].created_at = "ended".into();
         store.write(SESSION_KEY, &state).unwrap();
         assert_component_idle(&index, temp.path()).unwrap();
-        assert!(refresh_session(&other).unwrap().session.is_none());
+        assert_eq!(refresh_session(&other).unwrap().sessions, vec![blank]);
     }
 }

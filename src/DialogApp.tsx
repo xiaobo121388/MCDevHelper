@@ -119,10 +119,10 @@ export function DialogApp({ request }: { request: DialogRequest }) {
     {updater.progress ? <UpdateProgress progress={updater.progress} standalone /> : loading ? <div className="window-loading" role="status"><LoaderCircle className="spin" size={22} />正在加载</div> : error ?
       <div className="window-load-error" role="alert"><TriangleAlert size={24} /><p>{error}</p><button className="button secondary" onClick={() => { setLoading(true); void load(); }}>重试</button></div> : <>
         {request.kind === "settings" && <SettingsDialog settings={settings} mcdk={mcdk} updater={updater} onSettings={onSettings} onClose={close} onChanged={changed} onNotice={setNotice} onOpenPluginPanel={openPluginPanel} />}
-        {request.kind === "mcdk_editor" && <McdkEditor componentId={request.componentId} onClose={close} running={mcdk.status?.session?.component_id === request.componentId} canLaunch={!!mcdk.status?.available && !mcdk.status?.session} />}
+        {request.kind === "mcdk_editor" && <McdkEditor componentId={request.componentId} onClose={close} running={mcdk.count(request.componentId) > 0} canLaunch={mcdk.canLaunch} supportsLanes={mcdk.status?.supports_lanes} />}
         {request.kind === "create" && <CreateDialog sources={sources} settings={settings} onConfigurePaths={() => { void openDialogWindow({ kind: "settings" }).catch((cause) => setNotice(errorMessage(cause))); }} onClose={close} onDone={done} />}
         {request.kind === "import" && <ImportDialog onClose={close} onDone={done} />}
-        {request.kind === "component" && component && <ComponentDialog component={component} running={mcdk.status?.session?.component_id === component.id} onClose={close} onDone={done} onNotice={setNotice} />}
+        {request.kind === "component" && component && <ComponentDialog component={component} running={mcdk.count(component.id) > 0} onClose={close} onDone={done} onNotice={setNotice} />}
         {request.kind === "warnings" && <WarningsDialog warnings={warnings} sources={sources} ignoredKeys={ignored} onIgnore={(warning, value) => {
           const next = new Set(ignored);
           if (value) next.add(warningKey(warning)); else next.delete(warningKey(warning));

@@ -6,7 +6,17 @@ use mcdh_core::{
     CoreError, Result,
     mcdk_session::{McdkSession, SESSION_KEY, SessionState, refresh_session},
 };
+use sha2::{Digest, Sha256};
+use std::{ffi::OsString, fs, path::PathBuf};
 use tauri::State;
+
+enum LaunchTarget {
+    Component(String),
+    Blank {
+        game: Option<PathBuf>,
+        relative_to: Option<String>,
+    },
+}
 
 #[tauri::command]
 pub async fn launch_component_game(
@@ -15,16 +25,39 @@ pub async fn launch_component_game(
     component_id: String,
 ) -> CommandResult<McdkSession> {
     let manager = manager.inner().clone();
-    let session = blocking(move || launch(&app, &manager, &component_id)).await;
+    let session =
+        blocking(move || launch(&app, &manager, LaunchTarget::Component(component_id))).await;
     session.map_err(|e| e.payload())
+}
+
+#[tauri::command]
+pub async fn launch_blank_game(
+    app: tauri::AppHandle,
+    manager: State<'_, McdkManager>,
+    game_executable_path: Option<PathBuf>,
+    component_id: Option<String>,
+) -> CommandResult<McdkSession> {
+    let manager = manager.inner().clone();
+    blocking(move || {
+        launch(
+            &app,
+            &manager,
+            LaunchTarget::Blank {
+                game: game_executable_path,
+                relative_to: component_id,
+            },
+        )
+    })
+    .await
+    .map_err(|e| e.payload())
 }
 
 fn launch(
     app: &tauri::AppHandle,
     manager: &McdkManager,
-    component_id: &str,
+    target: LaunchTarget,
 ) -> Result<McdkSession> {
-    let started = start_session(manager, component_id)?;
+    let started = start_session(manager, target)?;
     manager.emit(app);
     #[cfg(windows)]
     {
@@ -57,45 +90,143 @@ struct StartedSession {
     process: std::os::windows::io::OwnedHandle,
 }
 
-fn start_session(manager: &McdkManager, component_id: &str) -> Result<StartedSession> {
-    let _component_lock = manager.index.try_lock_mutations()?;
-    let _state_lock = manager.store.lock("state")?;
-    if refresh_session(&manager.store)?.session.is_some() {
+struct LaunchPlan {
+    directory: PathBuf,
+    component_id: Option<String>,
+    lane: Option<String>,
+    args: Vec<OsString>,
+}
+
+fn make_plan(
+    manager: &McdkManager,
+    state: &SessionState,
+    target: LaunchTarget,
+    isolated: bool,
+) -> Result<LaunchPlan> {
+    if state.sessions.iter().any(|s| s.lane.is_none()) || (!isolated && !state.sessions.is_empty())
+    {
         return Err(CoreError::InvalidInput(
-            "已有 MCDK 会话正在运行，请先退出游戏".into(),
+            "请先退出未隔离的 MCDK 会话，再启动其他游戏".into(),
         ));
     }
-    let component = manager.store.launch_target(component_id)?;
-    if !component.path.is_dir() {
-        return Err(CoreError::NotFound(component.path));
+    // The child uses the component's cwd, even when MCDH_DATA_DIR itself was relative.
+    let store = manager.store.root();
+    let root = std::path::absolute(&store)
+        .map_err(|e| CoreError::io(&store, e))?
+        .join("profiles");
+    let slot = (1..)
+        .map(|n| format!("mcdh-{n}"))
+        .find(|name| !state.sessions.iter().any(|s| s.lane.as_ref() == Some(name)))
+        .unwrap();
+    let (directory, component_id, profile, config) = match target {
+        LaunchTarget::Component(id) => {
+            let component = manager.store.launch_target(&id)?;
+            if !component.path.is_dir() {
+                return Err(CoreError::NotFound(component.path));
+            }
+            let config_path = component.path.join(".mcdev.json");
+            let fallback = !config_path
+                .try_exists()
+                .map_err(|e| CoreError::io(&config_path, e))?;
+            let profile = root
+                .join(format!("{:x}", Sha256::digest(id.as_bytes())))
+                .join(&slot);
+            (
+                component.path,
+                Some(id),
+                profile,
+                fallback.then(|| serde_json::json!({})),
+            )
+        }
+        LaunchTarget::Blank { game, relative_to } => {
+            if !isolated {
+                return Err(CoreError::InvalidInput(
+                    "空白游戏需要 MCDK 1.6.5 或更高版本".into(),
+                ));
+            }
+            let mut config = serde_json::json!({"included_mod_dirs":[], "plugins":[], "include_debug_mod":false, "world_source_path":null, "auto_join_game":false});
+            if let Some(mut path) = game.filter(|p| !p.as_os_str().is_empty()) {
+                if path.is_relative() {
+                    let id = relative_to.ok_or_else(|| {
+                        CoreError::InvalidInput("请选择游戏程序的完整路径".into())
+                    })?;
+                    path = manager.store.launch_target(&id)?.path.join(path);
+                }
+                if !path.is_file() {
+                    return Err(CoreError::NotFound(path));
+                }
+                config["game_executable_path"] = serde_json::json!(path);
+            }
+            let profile = root.join("blank").join(&slot);
+            (profile.join("project"), None, profile, Some(config))
+        }
+    };
+    if !isolated {
+        return Ok(LaunchPlan {
+            directory,
+            component_id,
+            lane: None,
+            args: vec![],
+        });
     }
+    fs::create_dir_all(&profile).map_err(|e| CoreError::io(&profile, e))?;
+    if component_id.is_none() {
+        fs::create_dir_all(&directory).map_err(|e| CoreError::io(&directory, e))?;
+    }
+    let level = if component_id.is_some() {
+        "worlds"
+    } else {
+        "full"
+    };
+    let mut args: Vec<OsString> = ["run", "--session", &slot, "--lane", level, "--lane-root"]
+        .into_iter()
+        .map(Into::into)
+        .collect();
+    args.push(profile.join("data").into_os_string());
+    if component_id.is_some() {
+        args.push("--hot-reload".into());
+    }
+    if let Some(config) = config {
+        let path = profile.join("launch.json");
+        fs::write(&path, config.to_string()).map_err(|e| CoreError::io(&path, e))?;
+        args.extend(["--config".into(), path.into_os_string()]);
+    }
+    Ok(LaunchPlan {
+        directory,
+        component_id,
+        lane: Some(slot),
+        args,
+    })
+}
+
+fn start_session(manager: &McdkManager, target: LaunchTarget) -> Result<StartedSession> {
+    let _component_lock = manager.index.try_lock_mutations()?;
+    let _state_lock = manager.store.lock("state")?;
+    let mut state = refresh_session(&manager.store)?;
     let (version, executable) = manager.store.ready_executable(&manager.bundled_binary)?;
+    let plan = make_plan(manager, &state, target, version.supports_lanes())?;
     #[cfg(windows)]
     {
-        let pending = windows::PendingProcess::create(&executable, &component.path)?;
+        let pending = windows::PendingProcess::create(&executable, &plan.directory, &plan.args)?;
         let identity = mcdh_core::mcdk_session::inspect_process(pending.pid)?
             .ok_or_else(|| CoreError::InvalidInput("MCDK 启动器已退出".into()))?;
         let session = McdkSession {
-            component_id: component.id,
-            component_path: component.path,
+            component_id: plan.component_id,
+            component_path: plan.directory,
+            lane: plan.lane,
             executable: identity.executable,
             created_at: identity.created_at,
             pid: pending.pid,
             version: version.version,
         };
-        manager.store.write(
-            SESSION_KEY,
-            &SessionState {
-                session: Some(session.clone()),
-                last_exit: None,
-            },
-        )?;
+        state.sessions.push(session.clone());
+        manager.store.write(SESSION_KEY, &state)?;
         let process = pending.resume()?;
         Ok(StartedSession { session, process })
     }
     #[cfg(not(windows))]
     {
-        let _ = (version, executable);
+        let _ = (version, executable, plan);
         Err(CoreError::InvalidInput(
             "MCDK 启动仅支持 Windows x64".into(),
         ))
@@ -122,6 +253,107 @@ pub async fn monitor(app: tauri::AppHandle, manager: McdkManager) {
     }
 }
 
+#[cfg(test)]
+mod plan_tests {
+    use super::*;
+    use mcdh_core::{LocalIndex, SourceKind};
+
+    fn blank() -> LaunchTarget {
+        LaunchTarget::Blank {
+            game: None,
+            relative_to: None,
+        }
+    }
+    fn record(plan: &LaunchPlan) -> McdkSession {
+        McdkSession {
+            component_id: plan.component_id.clone(),
+            component_path: plan.directory.clone(),
+            lane: plan.lane.clone(),
+            executable: "mcdk.exe".into(),
+            version: "1.6.5".into(),
+            pid: 42,
+            created_at: "1".into(),
+        }
+    }
+    fn arg<'a>(plan: &'a LaunchPlan, key: &str) -> &'a std::ffi::OsStr {
+        &plan.args[plan.args.iter().position(|v| v == key).unwrap() + 1]
+    }
+
+    #[test]
+    fn blank_games_need_no_component_and_never_use_component_packs_or_worlds() {
+        let temp = tempfile::tempdir().unwrap();
+        let manager = McdkManager::new(
+            LocalIndex::open(temp.path().join("db")).unwrap(),
+            "unused".into(),
+        );
+        let mut state = SessionState::default();
+        assert!(make_plan(&manager, &state, blank(), false).is_err());
+        let first = make_plan(&manager, &state, blank(), true).unwrap();
+        assert!(first.component_id.is_none());
+        assert!(first.directory.starts_with(manager.store.root()));
+        assert_eq!(arg(&first, "--lane"), "full");
+        let config: serde_json::Value =
+            serde_json::from_slice(&fs::read(arg(&first, "--config")).unwrap()).unwrap();
+        assert_eq!(config["included_mod_dirs"], serde_json::json!([]));
+        assert_eq!(config["plugins"], serde_json::json!([]));
+        assert!(config["world_source_path"].is_null());
+        assert_eq!(config["auto_join_game"], false);
+        state.sessions.push(record(&first));
+        let second = make_plan(&manager, &state, blank(), true).unwrap();
+        assert_ne!(arg(&first, "--session"), arg(&second, "--session"));
+        assert_ne!(arg(&first, "--lane-root"), arg(&second, "--lane-root"));
+        assert_ne!(first.directory, second.directory);
+        state.sessions[0].lane = None;
+        assert!(make_plan(&manager, &state, blank(), true).is_err());
+    }
+
+    #[test]
+    fn relaunches_component_with_separate_lanes_without_writing_its_config() {
+        let temp = tempfile::tempdir().unwrap();
+        let project = temp.path().join("中文 & Project");
+        fs::create_dir(&project).unwrap();
+        fs::write(project.join("manifest.json"), br#"{"format_version":2,"header":{"name":"test","description":"test","uuid":"98917282-226d-4363-a221-195c30de7970","version":[1,0,0]},"modules":[{"type":"data","uuid":"149b6051-63ae-4275-a1d8-1715913e6d16","version":[1,0,0]}]}"#).unwrap();
+        let index = LocalIndex::open(temp.path().join("db")).unwrap();
+        index.add_source(SourceKind::Single, &project).unwrap();
+        let id = index.component_id(&project).unwrap();
+        let manager = McdkManager::new(index, "unused".into());
+        let mut state = SessionState::default();
+        let component = || LaunchTarget::Component(id.clone());
+        let first = make_plan(&manager, &state, component(), true).unwrap();
+        assert_eq!(arg(&first, "--lane"), "worlds");
+        assert_eq!(fs::read(arg(&first, "--config")).unwrap(), b"{}");
+        let path = project.join(".mcdev.json");
+        assert!(!path.exists());
+        fs::write(&path, "{ /* user config */ }").unwrap();
+        state.sessions.push(record(&first));
+        let second = make_plan(&manager, &state, component(), true).unwrap();
+        assert_eq!(first.directory, second.directory);
+        assert_ne!(arg(&first, "--lane-root"), arg(&second, "--lane-root"));
+        assert!(!second.args.iter().any(|a| a == "--config"));
+        assert_eq!(fs::read_to_string(path).unwrap(), "{ /* user config */ }");
+        assert!(make_plan(&manager, &state, component(), false).is_err());
+        fs::write(project.join("Game.exe"), b"fixture only").unwrap();
+        let blank = make_plan(
+            &manager,
+            &state,
+            LaunchTarget::Blank {
+                game: Some("Game.exe".into()),
+                relative_to: Some(id),
+            },
+            true,
+        )
+        .unwrap();
+        let config: serde_json::Value =
+            serde_json::from_slice(&fs::read(arg(&blank, "--config")).unwrap()).unwrap();
+        assert!(blank.component_id.is_none());
+        assert_eq!(
+            PathBuf::from(config["game_executable_path"].as_str().unwrap()),
+            first.directory.join("Game.exe")
+        );
+        assert_ne!(blank.directory, first.directory);
+    }
+}
+
 #[cfg(windows)]
 mod windows {
     use mcdh_core::{CoreError, Result};
@@ -142,17 +374,34 @@ mod windows {
     }
 
     impl PendingProcess {
-        pub fn create(executable: &Path, directory: &Path) -> Result<Self> {
+        pub fn create(
+            executable: &Path,
+            directory: &Path,
+            args: &[std::ffi::OsString],
+        ) -> Result<Self> {
             let exe: Vec<u16> = executable
                 .as_os_str()
                 .encode_wide()
                 .chain(Some(0))
                 .collect();
             let cwd: Vec<u16> = directory.as_os_str().encode_wide().chain(Some(0)).collect();
-            let mut command: Vec<u16> = format!("\"{}\"", executable.display())
-                .encode_utf16()
-                .chain(Some(0))
-                .collect();
+            // Arguments are fixed switches, lane names or generated file paths, never shell text.
+            let mut command = Vec::new();
+            for arg in
+                std::iter::once(executable.as_os_str()).chain(args.iter().map(|s| s.as_os_str()))
+            {
+                let units: Vec<_> = arg.encode_wide().collect();
+                if units.contains(&0) || units.contains(&34) || units.last() == Some(&92) {
+                    return Err(CoreError::InvalidInput("MCDK 启动路径无效".into()));
+                }
+                if !command.is_empty() {
+                    command.push(32);
+                }
+                command.push(34);
+                command.extend(units);
+                command.push(34);
+            }
+            command.push(0);
             let mut startup: STARTUPINFOW = unsafe { std::mem::zeroed() };
             startup.cb = std::mem::size_of::<STARTUPINFOW>() as u32;
             let mut info: PROCESS_INFORMATION = unsafe { std::mem::zeroed() };
@@ -217,7 +466,9 @@ mod windows {
         #[test]
         fn reports_missing_executable_without_creating_process() {
             let temp = tempfile::tempdir().unwrap();
-            assert!(PendingProcess::create(&temp.path().join("missing.exe"), temp.path()).is_err());
+            assert!(
+                PendingProcess::create(&temp.path().join("missing.exe"), temp.path(), &[]).is_err()
+            );
         }
 
         #[test]
@@ -245,7 +496,7 @@ mod windows {
                     .unwrap()
                     .success()
             );
-            let pending = PendingProcess::create(&exe, &cwd).unwrap();
+            let pending = PendingProcess::create(&exe, &cwd, &[]).unwrap();
             let pid = pending.pid;
             let process = pending.resume().unwrap();
             let deadline = Instant::now() + Duration::from_secs(10);

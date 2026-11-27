@@ -17,7 +17,7 @@
 .mcdk-save-status { display: inline-flex; align-items: center; gap: 7px; color: var(--muted); font-size: 12px; }
 .mcdk-save-status::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--muted); }
 .mcdk-save-status.is-dirty::before { background: var(--warning-text); }
-.mcdk-editor-toolbar > div { display: flex; align-items: center; gap: 7px; }
+.mcdk-editor-toolbar > div { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; }
 .mcdk-editor-body { display: flex; flex: 1; min-height: 0; }
 .mcdk-editor-tabs { display: flex; flex-direction: column; width: 142px; flex-shrink: 0; padding: 16px 10px; border-right: 1px solid var(--border); background: var(--bg); gap: 4px; }
 .mcdk-editor-tabs button { position: relative; justify-content: flex-start !important; gap: 10px; padding: 10px 12px; font-size: 13px; }

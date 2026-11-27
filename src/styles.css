@@ -293,6 +293,9 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 .mcdk-status { font-size: 12px; }
 .mcdk-settings p { margin: 0; font-size: 11px; line-height: 1.5; overflow-wrap: anywhere; }
 .mcdk-checked { color: var(--muted); }
+.mcdk-sessions { list-style: none; margin: 4px 0 0; padding: 0; }
+.mcdk-sessions li { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 12px; padding: 5px 0; border-bottom: 1px solid var(--border); font-size: 12px; overflow-wrap: anywhere; }
+.mcdk-sessions span { color: var(--muted); }
 .mcdk-settings .mcdk-error { color: var(--danger, #bd3434); }
 .mcdk-settings progress { width: 100%; height: 6px; accent-color: var(--accent); }
 .mcdk-actions { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }

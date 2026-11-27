@@ -65,7 +65,7 @@ try {
       const syncTool = () => { tool.enabled = localStorage.getItem("qa.tool-enabled") !== "false"; };
       const mcdkStatus = () => {
         syncTool();
-        return {available:false,current_version:null,auto_update:false,phase:"idle",latest_version:null,last_checked_at:null,error:null,downloaded_bytes:0,download_size:null,session:null,last_exit:null};
+        return {available:false,current_version:null,auto_update:false,phase:"idle",latest_version:null,last_checked_at:null,error:null,downloaded_bytes:0,download_size:null,sessions:[],supports_lanes:false,last_exit:null};
       };
       window.__qaDispatch = (event,payload) => callbacks.get(listeners.get(event))?.({event,id:0,payload});
       const emitMcdk = () => window.__qaDispatch("mcdk-status-changed",mcdkStatus());

@@ -480,6 +480,7 @@ pub fn run() {
             mcdk_editor::get_mcdk_skin_library,
             mcdk_editor::update_mcdk_skin_library,
             launch_component_game,
+            mcdk_launch::launch_blank_game,
             set_mcdk_auto_update,
             check_mcdk_update,
             install_mcdk_update,

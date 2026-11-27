@@ -38,7 +38,8 @@ struct UpdateState {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct McdkStatus {
-    pub session: Option<mcdh_core::mcdk_session::McdkSession>,
+    pub sessions: Vec<mcdh_core::mcdk_session::McdkSession>,
+    pub supports_lanes: bool,
     pub last_exit: Option<mcdh_core::mcdk_session::McdkExit>,
     pub current_version: Option<String>,
     pub available: bool,
@@ -90,7 +91,8 @@ impl McdkManager {
         let session: mcdh_core::mcdk_session::SessionState =
             self.store.read(mcdh_core::mcdk_session::SESSION_KEY)?;
         Ok(McdkStatus {
-            session: session.session,
+            sessions: session.sessions,
+            supports_lanes: version.as_ref().is_some_and(McdkVersion::supports_lanes),
             last_exit: session.last_exit,
             current_version: version.as_ref().map(|v| v.version.clone()),
             available: version.is_some(),

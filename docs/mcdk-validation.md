@@ -27,16 +27,16 @@ Use a temporary `MCDH_DATA_DIR` and set `MCDH_DISABLE_MCS_SCAN=1`. Do not reuse 
 2. Disable automatic updates, close and restart the application, and verify the setting persists independently of the main Save settings button.
 3. Perform a manual check. With automatic updates disabled, a newer candidate must remain pending until Install now is clicked. With automatic updates enabled, a candidate must download and activate automatically.
 4. With a slow test download, disable automatic updates and verify the active version is unchanged. A failed hash, truncated body, HTTP error or interrupted application must not replace the previous executable.
-5. Add disposable addon, material, and map projects. Verify Play opens a separate MCDK console using the selected component directory, missing configuration is handled by MCDK, and existing configuration is not rewritten by MCDH.
-6. Select an installed NetEase Minecraft executable in the MCDK console. Confirm actual component/world loading. Close MCDH while the game is running, restart it, and verify the same session is recovered and another launch is blocked.
-7. During a session, verify move/delete/UUID/version actions are blocked. Close the game and confirm launch and protected actions become available again.
+5. Launch a disposable component twice and a different component once. Check all three console PIDs and Lane names. Missing project configuration must not create `.mcdev.json`; an existing file must not be rewritten by Play.
+6. Launch blank from settings with no selected component and from the editor with an unsaved game selection. Check that each opens without project packs, plugins or world, leaves the editor draft intact, and does not modify the component. Confirm component instances still load their own world and packs.
+7. Close and reopen MCDH. Verify every live launcher is recovered. Close component instances one at a time: move/delete/UUID/version must remain blocked until the last instance of that component exits. A retained legacy unisolated session must block concurrent launches until it exits.
 8. Install an update during a game session. The session must keep its existing executable; the next session must use the new version.
 
 The base MCDK launch can clean shared runtime packs and deploy worlds according to project configuration. Do not run these game tests alongside unrelated MCDK sessions started outside MCDH. This integration only coordinates sessions it manages under the same data directory.
 
 ## Packaging and visual checks
 
-- Installer resources must contain `release-resources/mcdk/mcdk.exe`, the pinned manifest and license notices. Portable archives must contain `mcdk/mcdk.exe` and the same notices next to `MCDH.exe`.
+- Installer and portable MCDK resources must contain `mcdk.exe`, `mcdev-lane-shim.dll`, `mcdev-tracy-bridge.dll`, the pinned manifest and license notices.
 - Run `powershell -NoProfile -File scripts/prepare-mcdk.ps1 -VerifyOnly` to reject missing/corrupt build resources. Package checks must not substitute a successful build for an actual game-loading check.
 - Verify light/dark themes at 1180x760 and the 900x620 minimum window. The Play icon precedes Open directory; footer controls do not shrink or overflow; settings and error states remain readable.
 - Network downloads and generated executables, archives, databases, screenshots and test worlds must not be committed.

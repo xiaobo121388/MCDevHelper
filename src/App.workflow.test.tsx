@@ -37,6 +37,7 @@ const mocks = vi.hoisted(() => ({
   mcdkStatus: vi.fn(),
   onMcdkStatus: vi.fn(),
   launchGame: vi.fn(),
+  launchBlankGame: vi.fn(),
   setMcdkAutoUpdate: vi.fn(),
   checkMcdkUpdate: vi.fn(),
   installMcdkUpdate: vi.fn(),
@@ -81,6 +82,7 @@ vi.mock("./api", () => ({
     mcdkStatus: mocks.mcdkStatus,
     onMcdkStatus: mocks.onMcdkStatus,
     launchGame: mocks.launchGame,
+    launchBlankGame: mocks.launchBlankGame,
     setMcdkAutoUpdate: mocks.setMcdkAutoUpdate,
     checkMcdkUpdate: mocks.checkMcdkUpdate,
     installMcdkUpdate: mocks.installMcdkUpdate,
@@ -89,14 +91,14 @@ vi.mock("./api", () => ({
 }));
 
 import { App } from "./App";
-import { LaunchGameButton, McdkSettings, useMcdk } from "./Mcdk";
+import { useMcdk } from "./Mcdk";
 import { releaseNotesFor } from "./releaseNotes";
 import type { ComponentSummary, McdkSession, McdkStatus } from "./types";
 import type { AppUpdateProgress } from "./types";
 
 const mcdkReady: McdkStatus = {
-  available: true, current_version: "1.6.1", auto_update: true, phase: "idle", latest_version: null,
-  last_checked_at: null, error: null, downloaded_bytes: 0, download_size: null, session: null, last_exit: null,
+  available: true, current_version: "1.6.5", auto_update: true, phase: "idle", latest_version: null,
+  last_checked_at: null, error: null, downloaded_bytes: 0, download_size: null, sessions: [], supports_lanes: true, last_exit: null,
 };
 
 const launchComponent: ComponentSummary = {
@@ -104,7 +106,7 @@ const launchComponent: ComponentSummary = {
 };
 const gameSession: McdkSession = {
   component_id: "game", component_path: "D:/Project", executable: "D:/Bundled/MCDK.exe", version: "1.6.1", pid: 100,
-  created_at: "2026-10-06T12:00:00Z",
+  created_at: "2026-10-06T12:00:00Z", lane: null,
 };
 
 describe("component workspace filters", () => {
@@ -353,7 +355,7 @@ describe("component workspace filters", () => {
 
   it("restores a running session and protects component controls", async () => {
     mocks.refresh.mockResolvedValue({ components: [{ id: "game", name: "运行模组", kind: "addon", path: "D:\\作品", origin: { kind: "single" }, manifests: [], tags: [], size_bytes: 1 }], sources: [], warnings: [] });
-    mocks.mcdkStatus.mockResolvedValue({ ...mcdkReady, session: { component_id: "game", pid: 100, version: "1.6.1" } });
+    mocks.mcdkStatus.mockResolvedValue({ ...mcdkReady, sessions: [gameSession] });
     render(<App />);
     const launch = await screen.findByRole("button", { name: "启动游戏 运行模组" });
     await waitFor(() => expect(launch).toHaveAttribute("title", "MCDK 会话运行中"));
@@ -375,13 +377,13 @@ describe("component workspace filters", () => {
     await waitFor(() => expect(mocks.mcdkStatus).toHaveBeenCalledOnce());
     act(() => receive(mcdkReady));
     const launch = result.current.launch;
-    const legacy: McdkSession = { component_id: "game", component_path: "D:/Project", executable: "D:/MCDK.exe", version: "1.6.1", pid: 100, created_at: "2026-10-06T12:00:00Z" };
+    const legacy = gameSession;
     act(() => {
-      receive({ ...mcdkReady, session: legacy });
+      receive({ ...mcdkReady, sessions: [legacy] });
       void launch("game");
     });
     await act(async () => complete(mcdkReady));
-    expect(result.current.status?.session).toBe(legacy);
+    expect(result.current.status?.sessions[0]).toBe(legacy);
     expect(mocks.launchGame).not.toHaveBeenCalled();
     expect(notice).not.toHaveBeenCalled();
   });
@@ -396,13 +398,28 @@ describe("component workspace filters", () => {
     await waitFor(() => expect(result.current.status).toBe(mcdkReady));
     let update!: Promise<void>;
     act(() => { update = result.current.update(() => mocks.setMcdkAutoUpdate(false)); });
-    const running = { ...mcdkReady, session: gameSession, auto_update: false };
+    const running = { ...mcdkReady, sessions: [gameSession], auto_update: false };
     act(() => receive(running));
     mocks.mcdkStatus.mockResolvedValue(running);
-    await act(async () => { complete({ ...running, session: null }); await update; });
-    expect(result.current.status?.session).toBe(gameSession);
+    await act(async () => { complete({ ...running, sessions: [] }); await update; });
+    expect(result.current.status?.sessions[0]).toBe(gameSession);
     expect(result.current.status?.auto_update).toBe(false);
     expect(mocks.mcdkStatus).toHaveBeenCalledTimes(2);
+  });
+
+  it("lists isolated sessions and launches a blank game without a selected component", async () => {
+    mocks.refresh.mockResolvedValue({ components: [], sources: [], warnings: [] });
+    mocks.mcdkStatus.mockResolvedValue({ ...mcdkReady, sessions: [
+      { ...gameSession, lane: "mcdh-1" }, { ...gameSession, component_id: null, lane: "mcdh-2", pid: 200 },
+    ] });
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: /设置/ }));
+    fireEvent.click(within(screen.getByRole("navigation", { name: "设置分类" })).getByRole("button", { name: "开发工具" }));
+    expect(await screen.findByText(/mcdh-1 .* PID 100/)).toBeInTheDocument();
+    expect(screen.getByText(/mcdh-2 .* PID 200/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "启动空白游戏" }));
+    await waitFor(() => expect(mocks.launchBlankGame).toHaveBeenCalledOnce());
+    expect(mocks.launchGame).not.toHaveBeenCalled();
   });
 
   it("reports launcher failures and cleans up the status subscription", async () => {

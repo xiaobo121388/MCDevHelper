@@ -445,14 +445,14 @@ fn quick_custom_game_allows_pure_snapshot_but_rejects_source_or_manifest_changes
         .write(
             SESSION_KEY,
             &SessionState {
-                session: Some(McdkSession {
-                    component_id: fixture.id.clone(),
+                sessions: vec![McdkSession {
+                    component_id: Some(fixture.id.clone()), lane: None,
                     component_path: fixture.source.clone(),
                     executable: process.executable,
                     version: "1.6.1".into(),
                     pid: std::process::id(),
                     created_at: process.created_at,
-                }),
+                }],
                 last_exit: None,
             },
         )

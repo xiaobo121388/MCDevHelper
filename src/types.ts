@@ -143,7 +143,8 @@ export interface CoreError {
 }
 
 export interface McdkSession {
-  component_id: string;
+  component_id: string | null;
+  lane: string | null;
   component_path: string;
   executable: string;
   version: string;
@@ -161,6 +162,7 @@ export interface McdkStatus {
   error: string | null;
   downloaded_bytes: number;
   download_size: number | null;
-  session: McdkSession | null;
-  last_exit: { id: string; component_id: string; exit_code: number | null } | null;
+  sessions: McdkSession[];
+  supports_lanes: boolean;
+  last_exit: { id: string; component_id: string | null; exit_code: number | null } | null;
 }
