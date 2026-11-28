@@ -207,7 +207,12 @@ fn start_session(manager: &McdkManager, target: LaunchTarget) -> Result<StartedS
     let plan = make_plan(manager, &state, target, version.supports_lanes())?;
     #[cfg(windows)]
     {
-        let pending = windows::PendingProcess::create(&executable, &plan.directory, &plan.args)?;
+        let pending = windows::PendingProcess::create(
+            &executable,
+            &plan.directory,
+            &plan.args,
+            plan.component_id.is_none(),
+        )?;
         let identity = mcdh_core::mcdk_session::inspect_process(pending.pid)?
             .ok_or_else(|| CoreError::InvalidInput("MCDK 启动器已退出".into()))?;
         let session = McdkSession {
@@ -295,6 +300,7 @@ mod plan_tests {
         let config: serde_json::Value =
             serde_json::from_slice(&fs::read(arg(&first, "--config")).unwrap()).unwrap();
         assert_eq!(config["included_mod_dirs"], serde_json::json!([]));
+        assert_eq!(config["include_debug_mod"], false);
         assert_eq!(config["plugins"], serde_json::json!([]));
         assert!(config["world_source_path"].is_null());
         assert_eq!(config["auto_join_game"], false);
@@ -363,8 +369,8 @@ mod windows {
     };
     use std::path::Path;
     use windows_sys::Win32::System::Threading::{
-        CREATE_NEW_CONSOLE, CREATE_SUSPENDED, CreateProcessW, INFINITE, PROCESS_INFORMATION,
-        ResumeThread, STARTUPINFOW, TerminateProcess, WaitForSingleObject,
+        CREATE_NEW_CONSOLE, CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT, CreateProcessW, INFINITE,
+        PROCESS_INFORMATION, ResumeThread, STARTUPINFOW, TerminateProcess, WaitForSingleObject,
     };
 
     pub struct PendingProcess {
@@ -373,11 +379,33 @@ mod windows {
         pub pid: u32,
     }
 
+    // MCDK lets MCDEV_AUTO_JOIN override the project config. Blank games must stay at the menu.
+    fn menu_environment(
+        vars: impl Iterator<Item = (std::ffi::OsString, std::ffi::OsString)>,
+    ) -> Vec<u16> {
+        let mut block = Vec::new();
+        for (key, value) in vars {
+            if key.eq_ignore_ascii_case("MCDEV_AUTO_JOIN") {
+                continue;
+            }
+            block.extend(key.encode_wide());
+            block.push(b'=' as u16);
+            block.extend(value.encode_wide());
+            block.push(0);
+        }
+        if block.is_empty() {
+            block.push(0);
+        }
+        block.push(0);
+        block
+    }
+
     impl PendingProcess {
         pub fn create(
             executable: &Path,
             directory: &Path,
             args: &[std::ffi::OsString],
+            menu_only: bool,
         ) -> Result<Self> {
             let exe: Vec<u16> = executable
                 .as_os_str()
@@ -405,6 +433,7 @@ mod windows {
             let mut startup: STARTUPINFOW = unsafe { std::mem::zeroed() };
             startup.cb = std::mem::size_of::<STARTUPINFOW>() as u32;
             let mut info: PROCESS_INFORMATION = unsafe { std::mem::zeroed() };
+            let environment = menu_only.then(|| menu_environment(std::env::vars_os()));
             // Do not inherit GUI stdio handles: Windows initializes interactive handles for the new console.
             let success = unsafe {
                 CreateProcessW(
@@ -413,8 +442,10 @@ mod windows {
                     std::ptr::null(),
                     std::ptr::null(),
                     0,
-                    CREATE_NEW_CONSOLE | CREATE_SUSPENDED,
-                    std::ptr::null(),
+                    CREATE_NEW_CONSOLE | CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT,
+                    environment
+                        .as_ref()
+                        .map_or(std::ptr::null(), |block| block.as_ptr().cast()),
                     cwd.as_ptr(),
                     &startup,
                     &mut info,
@@ -464,10 +495,24 @@ mod windows {
         use super::*;
 
         #[test]
+        fn blank_environment_drops_auto_join_override_and_preserves_other_values() {
+            let vars = [
+                ("McDev_Auto_Join".into(), "true".into()),
+                ("Path".into(), "D:/工具".into()),
+            ];
+            assert_eq!(
+                menu_environment(vars.into_iter()),
+                "Path=D:/工具\0\0".encode_utf16().collect::<Vec<_>>()
+            );
+            assert_eq!(menu_environment(std::iter::empty()), vec![0, 0]);
+        }
+
+        #[test]
         fn reports_missing_executable_without_creating_process() {
             let temp = tempfile::tempdir().unwrap();
             assert!(
-                PendingProcess::create(&temp.path().join("missing.exe"), temp.path(), &[]).is_err()
+                PendingProcess::create(&temp.path().join("missing.exe"), temp.path(), &[], false)
+                    .is_err()
             );
         }
 
@@ -496,7 +541,7 @@ mod windows {
                     .unwrap()
                     .success()
             );
-            let pending = PendingProcess::create(&exe, &cwd, &[]).unwrap();
+            let pending = PendingProcess::create(&exe, &cwd, &[], false).unwrap();
             let pid = pending.pid;
             let process = pending.resume().unwrap();
             let deadline = Instant::now() + Duration::from_secs(10);

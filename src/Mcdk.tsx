@@ -79,6 +79,17 @@ export function useMcdk(onNotice: (message: string) => void) {
 
 export type McdkController = ReturnType<typeof useMcdk>;
 
+export function BlankGameButton({ mcdk, iconOnly = false }: { mcdk: McdkController; iconOnly?: boolean }) {
+  const waiting = mcdk.launching === "blank";
+  const title = "启动无模组游戏（不进入世界）";
+  return <button type="button" className={iconOnly ? "icon-button" : "button secondary"}
+    title={title} aria-label={iconOnly ? title : undefined} aria-busy={waiting}
+    disabled={!desktop || !mcdk.canLaunch || !mcdk.status?.supports_lanes} onClick={() => void mcdk.launch(null)}>
+    {waiting ? <LoaderCircle size={16} className="mcdk-spin" /> : iconOnly ? <Play size={17} /> : <AppWindow size={15} />}
+    {!iconOnly && "启动空白游戏"}
+  </button>;
+}
+
 export function LaunchGameButton({ componentId, name, mcdk, disabled = false }: { componentId: string; name: string; mcdk: McdkController; disabled?: boolean }) {
   const running = mcdk.count(componentId) > 0;
   const waiting = mcdk.launching === componentId;
@@ -127,6 +138,6 @@ export function McdkSettings({ mcdk }: { mcdk: McdkController }) {
       <div><button className="button secondary" disabled={!desktop || working} onClick={() => void run(api.checkMcdkUpdate)}><RefreshCw size={15} className={status?.phase === "checking" ? "mcdk-spin" : undefined} />检查更新</button>
         {status?.latest_version && <button className="button secondary" disabled={working} onClick={() => void run(api.installMcdkUpdate)}><Download size={15} />立即更新</button>}</div>
     </div>
-    <div><button className="button secondary" disabled={!desktop || !mcdk.canLaunch || !status?.supports_lanes} onClick={() => void mcdk.launch(null)}><AppWindow size={15} />启动空白游戏</button></div>
+    <div><BlankGameButton mcdk={mcdk} /></div>
   </div>;
 }

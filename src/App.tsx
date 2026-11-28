@@ -42,7 +42,7 @@ import { api, desktop, errorMessage } from "./api";
 import { ExportSourceEditor } from "./ExportLocation";
 import { releaseNotesFor } from "./releaseNotes";
 import { useAppUpdate, UpdateButton, UpdateProgress, type AppUpdater } from "./AppUpdate";
-import { useMcdk, LaunchGameButton, McdkSettings, type McdkController } from "./Mcdk";
+import { useMcdk, BlankGameButton, LaunchGameButton, McdkSettings, type McdkController } from "./Mcdk";
 import { CustomExportSettings } from "./CustomExportSettings";
 import { DEFAULT_QUICK_EXPORT, QuickExportButton, QuickExportOptions, useQuickExport, type QuickExportController } from "./QuickExport";
 import { AppearanceSettings } from "./AppearanceSettings";
@@ -319,6 +319,7 @@ export function App() {
           <label className="select-box sort-box"><ArrowDownUp size={16} /><select aria-label="排序字段" value={sortKey} onChange={(event) => { const value = event.target.value as SortKey; setSortKey(value); setSortDirection(value === "name" ? "asc" : "desc"); }}><option value="updated">MCS 时间</option><option value="name">名称</option><option value="modified">修改日期</option><option value="created">创建日期</option><option value="size">大小</option></select></label>
           <button className="icon-button" aria-label="切换排序方向" title={sortDirection === "desc" ? "当前倒序" : "当前正序"} onClick={() => setSortDirection((value) => value === "desc" ? "asc" : "desc")}><span className={sortDirection === "desc" ? "sort-direction desc" : "sort-direction"}>↑</span></button>
           <button className="icon-button" aria-label="刷新组件" title="刷新组件" onClick={() => void refresh()}><RefreshCw size={17} className={loading ? "spin" : ""} /></button>
+          <BlankGameButton mcdk={mcdk} iconOnly />
           {ignoredWarningCount > 0 && <button className="ignored-warning-button" onClick={() => showModal("warnings")}><EyeOff size={14} />已忽略 {ignoredWarningCount} 个问题</button>}
           <span className="result-count">{components.length} 个组件</span>
         </section>

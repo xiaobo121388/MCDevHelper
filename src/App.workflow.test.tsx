@@ -161,6 +161,7 @@ describe("component workspace filters", () => {
     mocks.mcdkStatus.mockReset().mockResolvedValue(mcdkReady);
     mocks.onMcdkStatus.mockReset().mockResolvedValue(() => undefined);
     mocks.launchGame.mockReset();
+    mocks.launchBlankGame.mockReset();
     mocks.setMcdkAutoUpdate.mockReset().mockResolvedValue({ ...mcdkReady, auto_update: false });
     mocks.checkMcdkUpdate.mockReset().mockResolvedValue(mcdkReady);
     mocks.installMcdkUpdate.mockReset().mockResolvedValue(mcdkReady);
@@ -200,6 +201,22 @@ describe("component workspace filters", () => {
     fireEvent.click(edit);
     await waitFor(() => expect(mocks.openWindow).toHaveBeenCalledWith({ kind: "mcdk_editor", componentId: launchComponent.id }));
     expect(mocks.refresh).toHaveBeenCalledTimes(1);
+  });
+
+  it("starts a blank game from the button immediately right of Refresh, without a component", async () => {
+    mocks.refresh.mockResolvedValue({ components: [], sources: [], warnings: [] });
+    let finish!: () => void;
+    mocks.launchBlankGame.mockReturnValue(new Promise<void>(resolve => { finish = resolve; }));
+    render(<App />);
+    const launch = screen.getByRole("button", { name: "启动无模组游戏（不进入世界）" });
+    expect(screen.getByRole("button", { name: "刷新组件" }).nextElementSibling).toBe(launch);
+    await waitFor(() => expect(launch).toBeEnabled());
+    fireEvent.click(launch); fireEvent.click(launch);
+    expect(mocks.launchBlankGame.mock.calls).toEqual([[]]);
+    expect(mocks.launchGame).not.toHaveBeenCalled();
+    expect(launch).toBeDisabled();
+    await act(async () => finish());
+    await waitFor(() => expect(launch).toBeEnabled());
   });
 
   it("places launch before open directory and prevents repeated launch requests", async () => {
