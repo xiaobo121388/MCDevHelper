@@ -108,6 +108,7 @@ const gameSession: McdkSession = {
   component_id: "game", component_path: "D:/Project", executable: "D:/Bundled/MCDK.exe", version: "1.6.1", pid: 100,
   created_at: "2026-10-06T12:00:00Z", lane: null,
 };
+const selectConfigTab = (name: string) => fireEvent.click(screen.getByRole("tab", { name }));
 
 describe("component workspace filters", () => {
   afterEach(cleanup);
@@ -193,14 +194,36 @@ describe("component workspace filters", () => {
     render(<App />);
     await screen.findByRole("heading", { name: launchComponent.name });
     expect(screen.queryByRole("button", { name: "MCDK 可视化配置" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "可视化编辑" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "MCDK 可视化编辑" })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "配置 " + launchComponent.name }));
     const details = screen.getByRole("dialog", { name: launchComponent.name });
-    const edit = within(details).getByRole("button", { name: "可视化编辑" });
+    const edit = within(details).getByRole("button", { name: "MCDK 可视化编辑" });
     expect(edit).toBeEnabled();
     fireEvent.click(edit);
     await waitFor(() => expect(mocks.openWindow).toHaveBeenCalledWith({ kind: "mcdk_editor", componentId: launchComponent.id }));
     expect(mocks.refresh).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps drafts when navigating component sections and isolates file actions", async () => {
+    mocks.refresh.mockResolvedValue({ components: [launchComponent], sources: [], warnings: [] });
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "配置 " + launchComponent.name }));
+    expect(screen.getByRole("tabpanel", { name: "基本信息" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "删除" })).toBeNull();
+    fireEvent.change(screen.getByLabelText("显示名称"), { target: { value: "未保存的名称" } });
+    fireEvent.keyDown(screen.getByRole("tab", { name: "基本信息" }), { key: "ArrowRight" });
+    expect(screen.getByRole("tab", { name: "版本清单", selected: true })).toHaveFocus();
+    selectConfigTab("打包导出");
+    await screen.findByText("自动使用项目目录 · 已识别包体");
+    fireEvent.change(screen.getByRole("textbox", { name: "包体位置" }), { target: { value: "D:/Project/src" } });
+    fireEvent.keyDown(screen.getByRole("tab", { name: "打包导出" }), { key: "End" });
+    expect(screen.getByRole("button", { name: "删除" })).toBeVisible();
+    fireEvent.keyDown(screen.getByRole("tab", { name: "文件管理" }), { key: "Home" });
+    expect(screen.getByRole("textbox", { name: "显示名称" })).toHaveValue("未保存的名称");
+    selectConfigTab("打包导出");
+    expect(screen.getByRole("textbox", { name: "包体位置" })).toHaveValue("D:/Project/src");
+    expect(mocks.metadata).not.toHaveBeenCalled();
+    expect(mocks.setExportSource).not.toHaveBeenCalled();
   });
 
   it("starts a blank game from the button immediately right of Refresh, without a component", async () => {
@@ -304,6 +327,7 @@ describe("component workspace filters", () => {
     mocks.export.mockRejectedValueOnce({ code: "pack_location_required" }).mockResolvedValue({ actual_path: "D:/Exports/BOMD.zip", modified_files: [], warnings: [] });
     render(<App />);
     fireEvent.click(await screen.findByRole("button", { name: "配置 BOMD" }));
+    selectConfigTab("打包导出");
     fireEvent.change(screen.getByRole("textbox", { name: /^导出目录/ }), { target: { value: "D:/Exports" } });
     fireEvent.click(screen.getByRole("button", { name: "导出游戏 ZIP" }));
     await waitFor(() => expect(mocks.export).toHaveBeenCalledTimes(2));
@@ -380,7 +404,10 @@ describe("component workspace filters", () => {
     fireEvent.click(launch);
     expect(mocks.launchGame).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "配置 运行模组" }));
-    for (const name of ["删除", "移动", "随机重生", "提升版本"]) expect(screen.getByRole("button", { name })).toBeDisabled();
+    selectConfigTab("版本清单");
+    for (const name of ["随机重生", "提升版本"]) expect(screen.getByRole("button", { name })).toBeDisabled();
+    selectConfigTab("文件管理");
+    for (const name of ["删除", "移动"]) expect(screen.getByRole("button", { name })).toBeDisabled();
     expect(screen.getByRole("button", { name: "复制" })).toBeEnabled();
   });
 
@@ -830,6 +857,7 @@ describe("component workspace filters", () => {
     render(<App />);
     await waitFor(() => expect(screen.getByText("待删除")).toBeInTheDocument());
     fireEvent.click(screen.getByRole("button", { name: "配置 待删除" }));
+    selectConfigTab("文件管理");
     fireEvent.click(screen.getByRole("button", { name: "删除" }));
     await waitFor(() => expect(mocks.delete).toHaveBeenCalledWith("delete-me"));
     expect(confirm).toHaveBeenCalledTimes(2);
@@ -851,6 +879,7 @@ describe("component workspace filters", () => {
     window.localStorage.setItem("mcdh.last-export-destination", "D:\\导出");
     render(<App />);
     fireEvent.click(await screen.findByRole("button", { name: "配置 导出后的模组" }));
+    selectConfigTab("打包导出");
     fireEvent.click(await screen.findByRole("button", { name: "测试打包" }));
     expect(await screen.findByText("自定义导出已完成")).toBeInTheDocument();
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
@@ -858,9 +887,10 @@ describe("component workspace filters", () => {
 
     for (let attempt = 0; attempt < 2; attempt++) {
       fireEvent.click(screen.getByRole("button", { name: "配置 导出后的模组" }));
-      expect(await screen.findByText("历史打包日志")).toBeInTheDocument();
       expect(screen.getByRole("dialog", { name: "导出后的模组" })).toBeInTheDocument();
       expect(screen.getByLabelText("显示名称")).toHaveValue(component.name);
+      selectConfigTab("打包导出");
+      expect(await screen.findByText("历史打包日志")).toBeVisible();
       expect(screen.getByRole("button", { name: "测试打包" })).toBeEnabled();
       fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "关闭" }));
     }
@@ -899,12 +929,14 @@ describe("component workspace filters", () => {
     await waitFor(() => expect(screen.getByText("快速配置模组")).toBeInTheDocument());
 
     fireEvent.click(screen.getByRole("button", { name: "配置 快速配置模组" }));
+    selectConfigTab("版本清单");
     fireEvent.click(screen.getByRole("button", { name: "随机重生" }));
     await waitFor(() => expect(mocks.regenerateUuids).toHaveBeenCalledWith(component.id));
     expect(confirm).not.toHaveBeenCalled();
     expect(mocks.refresh).toHaveBeenCalledTimes(1);
 
     fireEvent.click(screen.getByRole("button", { name: "配置 快速配置模组" }));
+    selectConfigTab("版本清单");
     fireEvent.click(screen.getByRole("button", { name: "提升版本" }));
     await waitFor(() => expect(mocks.bumpVersion).toHaveBeenCalledWith(component.id, "patch"));
     expect(mocks.refresh).toHaveBeenCalledTimes(1);
@@ -930,6 +962,7 @@ describe("component workspace filters", () => {
     await waitFor(() => expect(screen.getByText("大型模组")).toBeInTheDocument());
 
     fireEvent.click(screen.getByRole("button", { name: "配置 大型模组" }));
+    selectConfigTab("打包导出");
     fireEvent.change(screen.getByLabelText("导出目录"), {
       target: { value: "D:\\导出" },
     });
@@ -956,6 +989,7 @@ describe("component workspace filters", () => {
       warnings: [],
     });
     fireEvent.click(screen.getByRole("button", { name: "配置 大型模组" }));
+    selectConfigTab("打包导出");
     expect(screen.getByLabelText("导出目录")).toHaveValue("D:\\导出");
     fireEvent.click(screen.getByRole("button", { name: "导出完整 ZIP" }));
     await waitFor(() => expect(mocks.export).toHaveBeenLastCalledWith({
@@ -990,6 +1024,7 @@ describe("component workspace filters", () => {
     await waitFor(() => expect(screen.getByText("重名模组")).toBeInTheDocument());
 
     fireEvent.click(screen.getByRole("button", { name: "配置 重名模组" }));
+    selectConfigTab("打包导出");
     fireEvent.change(screen.getByLabelText("导出目录"), { target: { value: "D:\\导出" } });
     fireEvent.click(screen.getByRole("button", { name: "导出游戏 ZIP" }));
     expect(await screen.findByText("导出文件已存在")).toBeInTheDocument();

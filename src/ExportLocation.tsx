@@ -6,7 +6,7 @@ import { api, errorMessage } from "./api";
 import { nativeWindows, notifyWorkspace, WORKSPACE_CHANGED, type ExportDirectoryRequest, type WorkspaceChange } from "./windows";
 import type { ExportSourceInfo } from "./types";
 
-function DirectoryInput({ label, value, onChange, disabled, onError, autoFocus = false }: { label: string; value: string; onChange: (path: string) => void; disabled: boolean; onError: (message: string) => void; autoFocus?: boolean }) {
+export function DirectoryInput({ label, value, onChange, disabled, onError, autoFocus = false }: { label: string; value: string; onChange: (path: string) => void; disabled: boolean; onError: (message: string) => void; autoFocus?: boolean }) {
   const [choosing, setChoosing] = useState(false);
   const choose = async () => {
     setChoosing(true);
@@ -74,7 +74,7 @@ export function ExportSourceEditor({ componentId, projectPath, disabled = false,
     <div className="dialog-actions">
       {onCancel && <button type="button" className="button secondary" disabled={saving} onClick={onCancel}>取消</button>}
       {!info && !loading && <button type="button" className="button secondary" disabled={saving || disabled} onClick={() => void load()}>重新识别</button>}
-      <button type="button" className="button primary" disabled={disabled || saving || loading || !path.trim() || (!onCancel && !dirty && !!info?.configured && info.valid)} onClick={() => void save()}>{saving ? <LoaderCircle className="spin" size={15} /> : <Save size={15} />}{saving ? "保存中…" : onCancel ? "保存并继续" : "保存包体位置"}</button>
+      <button type="button" className={onCancel ? "button primary" : "button secondary"} disabled={disabled || saving || loading || !path.trim() || (!onCancel && !dirty && !!info?.configured && info.valid)} onClick={() => void save()}>{saving ? <LoaderCircle className="spin" size={15} /> : <Save size={15} />}{saving ? "保存中…" : onCancel ? "保存并继续" : "保存包体位置"}</button>
     </div>
   </div>;
 }

@@ -39,7 +39,8 @@ import {
 } from "lucide-react";
 import { FormEvent, ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { api, desktop, errorMessage } from "./api";
-import { ExportSourceEditor } from "./ExportLocation";
+import { DirectoryInput, ExportSourceEditor } from "./ExportLocation";
+import { ConfigHeading, ConfigPanel, ConfigTabs, type ConfigSection } from "./ComponentConfigLayout";
 import { releaseNotesFor } from "./releaseNotes";
 import { useAppUpdate, UpdateButton, UpdateProgress, type AppUpdater } from "./AppUpdate";
 import { useMcdk, BlankGameButton, LaunchGameButton, McdkSettings, type McdkController } from "./Mcdk";
@@ -756,6 +757,7 @@ export function SettingsDialog({ settings: initialSettings, mcdk, updater, onSet
 }
 
 export function ComponentDialog({ component, running = false, onClose, onDone, onNotice }: { component: ComponentSummary; running?: boolean; onClose: () => void; onDone: (message: string, operation: OperationResult, refreshAfter: boolean) => void; onNotice: (message: string) => void }) {
+  const [section, setSection] = useState<ConfigSection>("info");
   const [displayName, setDisplayName] = useState(component.name);
   const [tags, setTags] = useState(component.tags.join(", "));
   const [favorite, setFavorite] = useState(component.favorite);
@@ -805,35 +807,55 @@ export function ComponentDialog({ component, running = false, onClose, onDone, o
     void run("delete", () => api.delete(component.id), "组件已删除");
   };
   return (
-    <Modal title={component.name} subtitle={component.path} onClose={onClose} wide>
-      <div className="component-dialog">
-        <section>
-          <h3>快捷配置</h3>
-          <div className="config-row"><strong>MCDK 调试配置</strong><button className="button secondary" disabled={!desktop || !!busy} onClick={() => void openDialogWindow({ kind: "mcdk_editor", componentId: component.id }).catch(error => onNotice(errorMessage(error)))}><Settings size={15} />可视化编辑</button></div>
-          <ExportSourceEditor componentId={component.id} projectPath={component.path} disabled={!!busy} onBusy={(value) => setBusy(value ? "source" : "")} onNotice={onNotice} />
-          <div className="metadata-editor"><Field label="显示名称"><input required value={displayName} onChange={(event) => { edited.current.name = true; setDisplayName(event.target.value); }} placeholder="组件显示名称" /></Field><Field label="标签（使用逗号分隔）"><input value={tags} onChange={(event) => { edited.current.tags = true; setTags(event.target.value); }} placeholder="开发, 测试" /></Field><CheckRow checked={favorite} onChange={(value) => { edited.current.favorite = true; setFavorite(value); }} label="收藏组件" hint="收藏后可从左侧收藏视图快速找到" /><div className="metadata-actions"><button className="button secondary" disabled={!!busy || !displayName.trim() || (running && !!component.mcs)} onClick={() => void run("metadata", () => api.metadata(component.id, displayName, tags.split(/[,，]/), favorite), "组件信息已保存", false)}><Save size={15} />{busy === "metadata" ? "保存中…" : "保存组件信息"}</button></div></div>
-          <div className="config-row"><div><strong>Manifest UUID</strong><p>重生 header、module，并同步内部依赖和地图清单；保留 JSONC 注释。</p></div><button disabled={!!busy || running} onClick={() => void run("uuid", () => withExportSource(component, () => api.regenerateUuids(component.id)), "UUID 已重新生成", false)}>随机重生</button></div>
-          <div className="config-row"><div><strong>包版本</strong><p>同步 header、module、依赖和地图包清单；保留 JSONC 注释。</p></div><select value={part} onChange={(event) => setPart(event.target.value as VersionPart)}><option value="patch">Patch</option><option value="minor">Minor</option><option value="major">Major</option></select><button disabled={!!busy || running} onClick={() => void run("version", () => withExportSource(component, () => api.bumpVersion(component.id, part)), "版本已提升", false)}>提升版本</button></div>
-        </section>
-        <section>
-          <h3>复制、移动与删除</h3>
-          <PathField label="目标目录" value={destination} onChange={setDestination} />
-          <div className="transfer-options"><label>复制 UUID <select value={identity} onChange={(event) => setIdentity(event.target.value as "preserve" | "regenerate")}><option value="regenerate">生成新的</option><option value="preserve">保留</option></select></label><CheckRow checked={mcs} onChange={setMcs} label="目标为 MCS 分类目录" /></div>
-          <div className="transfer-buttons"><button className="button secondary" disabled={!!busy} onClick={() => needDestination() && void run("copy", () => api.copy({ component_id: component.id, destination, mcs_compatible: mcs, identity_policy: identity }), "组件已复制")}><Copy size={16} />复制</button><button className="button secondary" disabled={!!busy || running} onClick={async () => needDestination() && await confirmAction("移动完成后原目录将被移除，是否继续？") && void run("move", () => api.move({ component_id: component.id, destination, mcs_compatible: mcs }), "组件已移动")}><FolderCog size={16} />移动</button><button className="button danger" disabled={!!busy || running} onClick={remove}><Trash2 size={16} />删除</button></div>
-          <h3 className="export-heading">导出</h3>
-          <PathField label="导出目录" value={exportDestination} onChange={(value) => { setExportDestination(value); setExportConflict(null); }} />
-          <p className="export-hint">成功导出后会记住此目录，下次自动填写。</p>
-          <div className="transfer-buttons"><button className="button secondary" disabled={!!busy} onClick={() => void runExport("clean")}><Archive size={16} />{busy === "export-clean" ? "导出中…" : "导出游戏 ZIP"}</button><button className="button secondary" disabled={!!busy} title="保留点号项、MCS 配置和开发辅助文件" onClick={() => void runExport("full")}><Archive size={16} />{busy === "export-full" ? "导出中…" : "导出完整 ZIP"}</button><CustomExportButtons controller={customExport} disabled={!!busy} gameRunning={running} /></div>
-          <CustomExportTaskPanel controller={customExport} />
-          {exportConflict && <div className="export-conflict" role="alert"><div><strong>导出文件已存在</strong><p title={exportConflict.path}>{exportConflict.path}</p></div><div className="export-conflict-actions"><button className="button secondary" disabled={!!busy} onClick={() => setExportConflict(null)}>取消</button><button className="button secondary" disabled={!!busy} onClick={() => void runExport(exportConflict.contentMode, "rename", exportConflict.destination)}>添加后缀</button><button className="button danger" disabled={!!busy} onClick={() => void runExport(exportConflict.contentMode, "overwrite", exportConflict.destination)}>覆盖原文件</button></div></div>}
-        </section>
-      </div>
+    <Modal title={component.name} onClose={onClose} wide className="component-config-modal" heading={<ConfigHeading component={component} kind={kindText[component.kind]} source={originText(component)} disabled={!desktop || !!busy} onEdit={() => void openDialogWindow({ kind: "mcdk_editor", componentId: component.id }).catch(error => onNotice(errorMessage(error)))} />}>
+      <ConfigTabs selected={section} onSelect={setSection} exportBusy={customExport.busy || operationBusy.startsWith("export-")} />
+      <ConfigPanel id="info" selected={section}>
+        <div className="config-info-layout">
+          <div className="config-block"><h3>组件资料</h3>
+            <Field label="显示名称"><input required value={displayName} onChange={event => { edited.current.name = true; setDisplayName(event.target.value); }} placeholder="组件显示名称" /></Field>
+            <Field label="标签（使用逗号分隔）"><input value={tags} onChange={event => { edited.current.tags = true; setTags(event.target.value); }} placeholder="开发, 测试" /></Field>
+            <CheckRow checked={favorite} onChange={value => { edited.current.favorite = true; setFavorite(value); }} label="收藏组件" />
+            <div className="config-actions"><button className="button primary" disabled={!!busy || !displayName.trim() || (running && !!component.mcs)} onClick={() => void run("metadata", () => api.metadata(component.id, displayName, tags.split(/[,，]/), favorite), "组件信息已保存", false)}><Save size={15} />{busy === "metadata" ? "保存中…" : "保存组件信息"}</button></div>
+          </div>
+          <aside className="config-summary" aria-label="项目概览"><h3>项目概览</h3><dl>
+            <dt>包版本</dt><dd>{component.version?.join(".") ?? "未声明"}</dd>
+            <dt>清单文件</dt><dd>{component.manifests.length} 个</dd>
+            <dt>组件大小</dt><dd>{formatBytes(component.size_bytes)}</dd>
+            <dt>修改时间</dt><dd>{formatDate(component.modified_at)}</dd>
+          </dl>{running && <p className="config-running">MCDK 运行中</p>}</aside>
+        </div>
+      </ConfigPanel>
+      <ConfigPanel id="manifest" selected={section}>
+        <div className="config-block"><h3>版本与标识</h3>
+          <div className="config-action-row"><div><strong>包版本</strong><p>当前版本：{component.version?.join(".") ?? "未声明"}</p></div><div className="config-actions"><select aria-label="版本提升级别" value={part} onChange={event => setPart(event.target.value as VersionPart)}><option value="patch">修订 · Patch</option><option value="minor">次版本 · Minor</option><option value="major">主版本 · Major</option></select><button className="button secondary" disabled={!!busy || running} onClick={() => void run("version", () => withExportSource(component, () => api.bumpVersion(component.id, part)), "版本已提升", false)}>提升版本</button></div></div>
+          <div className="config-action-row"><div><strong>Manifest UUID</strong><p>重新生成包和模块标识，并同步内部依赖。</p></div><button className="button secondary" disabled={!!busy || running} onClick={() => void run("uuid", () => withExportSource(component, () => api.regenerateUuids(component.id)), "UUID 已重新生成", false)}>随机重生</button></div>
+        </div>
+        <div className="config-block"><h3>清单文件 <small>{component.manifests.length}</small></h3>{component.manifests.length ? <ul className="config-manifests">{component.manifests.map(m => <li key={m.path}><div><strong>{m.name || "Manifest"}</strong><span>{m.version?.join(".")}</span></div><code>{m.path}</code></li>)}</ul> : <p className="config-muted">未识别到清单文件</p>}</div>
+      </ConfigPanel>
+      <ConfigPanel id="export" selected={section}>
+        <div className="config-block"><h3>打包来源</h3><ExportSourceEditor componentId={component.id} projectPath={component.path} disabled={!!busy} onBusy={value => setBusy(value ? "source" : "")} onNotice={onNotice} /></div>
+        <div className="config-block"><h3>导出文件</h3>
+          <DirectoryInput label="导出目录" value={exportDestination} disabled={!!busy} onError={onNotice} onChange={value => { setExportDestination(value); setExportConflict(null); }} />
+          <div className="config-actions"><button className="button primary" disabled={!!busy} onClick={() => void runExport("clean")}><Archive size={16} />{busy === "export-clean" ? "导出中…" : "导出游戏 ZIP"}</button><button className="button secondary" disabled={!!busy} title="保留点号项、MCS 配置和开发辅助文件" onClick={() => void runExport("full")}><Archive size={16} />{busy === "export-full" ? "导出中…" : "导出完整 ZIP"}</button></div>
+        </div>
+        {customExport.profiles.length > 0 && <div className="config-block"><h3>自定义导出</h3><div className="config-actions"><CustomExportButtons controller={customExport} disabled={!!busy} gameRunning={running} /></div></div>}
+        <CustomExportTaskPanel controller={customExport} />
+        {exportConflict && <div className="export-conflict" role="alert"><div><strong>导出文件已存在</strong><p title={exportConflict.path}>{exportConflict.path}</p></div><div className="export-conflict-actions"><button className="button secondary" disabled={!!busy} onClick={() => setExportConflict(null)}>取消</button><button className="button secondary" disabled={!!busy} onClick={() => void runExport(exportConflict.contentMode, "rename", exportConflict.destination)}>添加后缀</button><button className="button danger" disabled={!!busy} onClick={() => void runExport(exportConflict.contentMode, "overwrite", exportConflict.destination)}>覆盖原文件</button></div></div>}
+      </ConfigPanel>
+      <ConfigPanel id="files" selected={section}>
+        <div className="config-block"><h3>复制与移动</h3>
+          <DirectoryInput label="目标目录" value={destination} disabled={!!busy} onError={onNotice} onChange={setDestination} />
+          <div className="config-transfer-options"><Field label="复制 UUID"><select value={identity} onChange={event => setIdentity(event.target.value as typeof identity)}><option value="regenerate">生成新的</option><option value="preserve">保留</option></select></Field><CheckRow checked={mcs} onChange={setMcs} label="目标为 MCS 分类目录" /></div>
+          <div className="config-actions"><button className="button secondary" disabled={!!busy} onClick={() => needDestination() && void run("copy", () => api.copy({ component_id: component.id, destination, mcs_compatible: mcs, identity_policy: identity }), "组件已复制")}><Copy size={16} />复制</button><button className="button secondary" disabled={!!busy || running} onClick={async () => needDestination() && await confirmAction("移动完成后原目录将被移除，是否继续？") && void run("move", () => api.move({ component_id: component.id, destination, mcs_compatible: mcs }), "组件已移动")}><FolderCog size={16} />移动</button></div>
+        </div>
+        <div className="config-block"><div className="config-action-row config-delete"><div><strong>永久删除组件</strong><p>将删除磁盘上的组件目录，此操作无法撤销。</p></div><button className="button danger" disabled={!!busy || running} onClick={remove}><Trash2 size={16} />删除</button></div></div>
+      </ConfigPanel>
     </Modal>
   );
 }
 
-export function Modal({ title, subtitle, onClose, children, wide = false, className = "" }: { title: string; subtitle?: string; onClose: () => void; children: ReactNode; wide?: boolean; className?: string }) {
-  return <div className={dialogRequest ? "standalone-modal" : "modal-backdrop"} role="presentation" onMouseDown={(event) => event.target === event.currentTarget && onClose()}><section className={["modal", wide ? "wide" : "", className].filter(Boolean).join(" ")} role="dialog" aria-modal={dialogRequest ? undefined : true} aria-labelledby="modal-title"><header><div><h2 id="modal-title">{title}</h2>{subtitle && <p title={subtitle}>{subtitle}</p>}</div>{!dialogRequest && <button aria-label="关闭" onClick={onClose}><X size={19} /></button>}</header><div className="modal-content">{children}</div></section></div>;
+export function Modal({ title, subtitle, heading, onClose, children, wide = false, className = "" }: { title: string; subtitle?: string; heading?: ReactNode; onClose: () => void; children: ReactNode; wide?: boolean; className?: string }) {
+  return <div className={dialogRequest ? "standalone-modal" : "modal-backdrop"} role="presentation" onMouseDown={(event) => event.target === event.currentTarget && onClose()}><section className={["modal", wide ? "wide" : "", className].filter(Boolean).join(" ")} role="dialog" aria-modal={dialogRequest ? undefined : true} aria-labelledby="modal-title"><header>{heading ?? <div><h2 id="modal-title">{title}</h2>{subtitle && <p title={subtitle}>{subtitle}</p>}</div>}{!dialogRequest && <button aria-label="关闭" onClick={onClose}><X size={19} /></button>}</header><div className="modal-content">{children}</div></section></div>;
 }
 
 function Field({ label, children }: { label: string; children: ReactNode }) { return <label className="field"><span>{label}</span>{children}</label>; }

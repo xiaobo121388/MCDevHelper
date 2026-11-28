@@ -187,7 +187,7 @@ async function nativeTest() {
     }, { timeout: 20000 }).toBe(true);
     await expect(details.getByRole("heading", { name: component.name, exact: true })).toBeVisible();
     await details.screenshot({ path: path.join(output, "native-details-entry.png") });
-    await details.getByRole("button", { name: "可视化编辑", exact: true }).click();
+    await details.getByRole("button", { name: "MCDK 可视化编辑", exact: true }).click();
     await expect.poll(async () => {
       for (const page of context.pages()) if ((await page.evaluate(() => window.__TAURI_INTERNALS__?.metadata.currentWindow.label).catch(() => "")).startsWith("dialog-mcdk-")) { editor = page; return true; }
       return false;
