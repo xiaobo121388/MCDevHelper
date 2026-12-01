@@ -154,13 +154,25 @@ fn key(path: &Path) -> String {
 }
 
 #[cfg(windows)]
+pub fn configured_studio_download_root() -> Option<PathBuf> {
+    use winreg::{RegKey, enums::HKEY_CURRENT_USER};
+    RegKey::predef(HKEY_CURRENT_USER)
+        .open_subkey(r"Software\Netease\MCStudio")
+        .ok()?
+        .get_value::<String, _>("DownloadPath")
+        .ok()
+        .filter(|p| !p.trim().is_empty())
+        .map(PathBuf::from)
+}
+
+#[cfg(windows)]
 fn automatic_roots() -> Vec<PathBuf> {
     use windows_sys::Win32::Storage::FileSystem::{GetDriveTypeW, GetLogicalDrives};
     if std::env::var_os("MCDH_DISABLE_MCS_SCAN").is_some() {
         return vec![];
     }
     let mask = unsafe { GetLogicalDrives() };
-    (0..26)
+    let fixed = (0..26)
         .filter(|i| mask & (1 << i) != 0)
         .filter_map(|i| {
             let root = format!("{}:\\", char::from(b'A' + i as u8));
@@ -168,7 +180,12 @@ fn automatic_roots() -> Vec<PathBuf> {
             // DRIVE_FIXED: do not block discovery on unavailable network/removable volumes.
             (unsafe { GetDriveTypeW(wide.as_ptr()) } == 3)
                 .then(|| PathBuf::from(root).join("MCStudioDownload/game/MinecraftPE_Netease"))
-        })
+        });
+    configured_studio_download_root()
+        .filter(|p| p.is_absolute())
+        .into_iter()
+        .map(|p| p.join("game/MinecraftPE_Netease"))
+        .chain(fixed)
         .collect()
 }
 
