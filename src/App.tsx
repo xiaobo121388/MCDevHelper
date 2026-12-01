@@ -9,7 +9,6 @@ import {
   ChevronRight,
   Code2,
   Copy,
-  Download,
   Eye,
   EyeOff,
   ExternalLink,
@@ -48,7 +47,6 @@ import { useMcdk, BlankGameButton, LaunchGameButton, McdkSettings, type McdkCont
 import { CustomExportSettings } from "./CustomExportSettings";
 import { DEFAULT_QUICK_EXPORT, QuickExportButton, QuickExportOptions, useQuickExport, type QuickExportController } from "./QuickExport";
 import { AppearanceSettings } from "./AppearanceSettings";
-import { ModpcSettings } from "./ModpcSettings";
 import { applyAppearance } from "./appearance";
 import { mergeComponent } from "./workspace";
 import { WindowChrome } from "./WindowChrome";
@@ -562,7 +560,7 @@ export function ImportDialog({ onClose, onDone }: DialogProps) {
   return <Modal title="导入组件" subtitle="支持文件夹、ZIP、mcpack 和 mcaddon" onClose={onClose}><form onSubmit={submit} className="dialog-form"><Field label="导入来源"><div className="path-row"><input required value={source} onChange={(event) => setSource(event.target.value)} placeholder="选择组件包或文件夹" /><button type="button" onClick={() => void chooseSource(false)}>选文件</button><button type="button" onClick={() => void chooseSource(true)}>选文件夹</button></div></Field><PathField label="存放位置" value={destination} onChange={setDestination} /><Field label="遇到重复 UUID"><select value={policy} onChange={(event) => setPolicy(event.target.value as IdentityPolicy)}><option value="error">停止并提示</option><option value="regenerate">生成全新 UUID</option><option value="preserve">保留原 UUID</option></select></Field><CheckRow checked={full} onChange={setFull} label="完整恢复" hint="保留点号项、MCS 配置和开发辅助文件；关闭时按游戏内容清洁导入" /><CheckRow checked={mcs} onChange={setMcs} label="导入为 MCS 组件" hint="将生成新的 MCS UID 与兼容配置" />{error && <FormError>{error}</FormError>}<DialogActions busy={busy} onClose={onClose} submit="开始导入" /></form></Modal>;
 }
 
-type SettingsSection = "paths" | "identity" | "appearance" | "tools" | "modpc" | "plugins" | "quickExport" | "exports" | "about";
+type SettingsSection = "paths" | "identity" | "appearance" | "tools" | "plugins" | "quickExport" | "exports" | "about";
 
 const FEEDBACK_URL = "https://github.com/xiaobo121388/MCDevHelper/issues/new";
 
@@ -684,7 +682,6 @@ export function SettingsDialog({ settings: initialSettings, mcdk, updater, onSet
     { id: "identity", label: "MCS 身份", icon: <UserRound size={17} /> },
     { id: "appearance", label: "外观", icon: <Palette size={17} /> },
     { id: "tools", label: "开发工具", icon: <Code2 size={17} /> },
-    { id: "modpc", label: "ModPC 管理", icon: <Download size={17} /> },
     { id: "plugins", label: "插件", icon: <Puzzle size={17} /> },
     { id: "quickExport", label: "一键导出", icon: <Archive size={17} /> },
     { id: "exports", label: "自定义导出", icon: <Archive size={17} /> },
@@ -712,7 +709,6 @@ export function SettingsDialog({ settings: initialSettings, mcdk, updater, onSet
             {section === "plugins" && <PluginSettings onNotice={onNotice} onOpenPanel={(request) => { if (!nativeWindows) applyAppearance(initialSettings); onOpenPluginPanel(request); }} />}
             {section === "quickExport" && <QuickExportOptions value={settings.quick_export ?? DEFAULT_QUICK_EXPORT} disabled={!!busy} onChange={(quick_export) => setSettings((current) => ({ ...current, quick_export }))} />}
             {section === "exports" && <CustomExportSettings />}
-            {section === "modpc" && <ModpcSettings />}
             {section === "paths" && <section>
               <div className="section-heading"><div><h3>路径管理</h3><p>首次无记录时自动发现 MCS；之后只使用这里保存的目录。</p></div><button className="button secondary" disabled={!!busy} onClick={() => void rescanMcs()}><ScanSearch size={16} />重新扫描 MCS</button></div>
               <div className="source-actions"><button className="button secondary" disabled={!!busy} onClick={() => void add("library")}><Folder size={17} />添加组件库</button><button className="button secondary" disabled={!!busy} onClick={() => void add("single")}><Box size={17} />添加单个组件</button><button className="button secondary" disabled={!!busy} onClick={() => void add("mcs")}><Sparkles size={17} />添加 MCS 路径</button></div>
@@ -753,7 +749,7 @@ export function SettingsDialog({ settings: initialSettings, mcdk, updater, onSet
               <div className="settings-tool"><div><strong>反馈问题</strong><p>在 GitHub 新建 Issue；提交内容前由你自行确认。</p></div><div className="settings-tool-actions"><button className="button secondary" onClick={() => void openGitHub(FEEDBACK_URL)}><MessageSquare size={16} />打开反馈页面<ExternalLink size={14} /></button></div></div>
             </section>}
           </div>
-          <div className="settings-footer"><button className="button secondary" onClick={close}>关闭</button>{section !== "exports" && section !== "plugins" && section !== "modpc" && <button className="button primary" disabled={!!busy} onClick={() => void save()}><Save size={16} />{busy === "save" ? "保存中…" : "保存设置"}</button>}</div>
+          <div className="settings-footer"><button className="button secondary" onClick={close}>关闭</button>{section !== "exports" && section !== "plugins" && <button className="button primary" disabled={!!busy} onClick={() => void save()}><Save size={16} />{busy === "save" ? "保存中…" : "保存设置"}</button>}</div>
         </div>
       </div>
     </Modal>

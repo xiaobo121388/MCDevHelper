@@ -25,4 +25,3 @@ zip.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 windows-sys.workspace = true
-winreg = "0.55"

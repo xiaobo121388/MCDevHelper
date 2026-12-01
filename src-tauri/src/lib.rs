@@ -17,7 +17,6 @@ use tauri::{Manager, State};
 use mcdh_core::custom_export::CustomExportService;
 
 mod mcdk_manager;
-mod modpc;
 mod mcdk_release;
 mod mcdk_launch;
 mod mcdk_editor;
@@ -441,7 +440,6 @@ pub fn run() {
     let plugin_state = DesktopPlugins::new(state.index.clone()).expect("failed to open plugin registry");
     plugins::register(tauri::Builder::default())
         .manage(plugin_state)
-        .manage(modpc::Jobs::default())
         .manage(state)
         .setup(mcdk_manager::setup)
         .plugin(tauri_plugin_dialog::init())
@@ -449,12 +447,10 @@ pub fn run() {
         .plugin(tauri_plugin_shell::init())
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                if window.label() == modpc::catalog::LOGIN_VIEW { api.prevent_close(); let _ = window.hide(); return; }
                 let exporting = window.label() == "main"
                     && (window.state::<AppState>().quick_exports.load(Ordering::Acquire) > 0
                         || window.state::<AppState>().exports.has_active_quick_export());
-                let installing = window.label() == "main" && window.state::<modpc::Jobs>().active();
-                if app_update::is_updating() || exporting || installing { api.prevent_close(); }
+                if app_update::is_updating() || exporting { api.prevent_close(); }
             }
             if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {
                 window.app_handle().exit(0);
@@ -475,12 +471,6 @@ pub fn run() {
             plugin_panel_call,
             get_plugin_logs,
             app_version,
-            modpc::modpc_local,
-            modpc::catalog::modpc_login,
-            modpc::modpc_check,
-            modpc::modpc_install,
-            modpc::modpc_progress,
-            modpc::modpc_cancel,
             mcdk_status,
             mcdk_editor::get_mcdk_config,
             mcdk_editor::get_mcdk_game_installations,

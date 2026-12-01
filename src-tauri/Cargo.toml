@@ -12,8 +12,6 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-md-5 = "0.10"
-fs2.workspace = true
 mcdh-core = { path = "../crates/mcdh-core" }
 mcdh-plugins = { path = "../crates/mcdh-plugins" }
 percent-encoding.workspace = true
