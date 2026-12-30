@@ -48,6 +48,7 @@ export const api = {
     return invoke<void>("install_app_update", { version, onProgress });
   },
   refresh: () => invoke<DiscoveryResult>("refresh_components"),
+  componentSize: (componentId: string) => invoke<number | null>("component_size", { componentId }),
   sources: () => invoke<SourceRecord[]>("list_sources"),
   addSingle: (path: string) => invoke<SourceRecord>("add_single_component", { path }),
   addLibrary: (path: string) => invoke<SourceRecord>("add_library", { path }),

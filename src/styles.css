@@ -254,6 +254,7 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 @keyframes spin { to { transform: rotate(360deg); } }
 
 .component-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(292px, 1fr)); gap: 13px; max-width: 1380px; margin: auto; }
+.component-placeholder { min-height: 202px; }
 .component-card { display: grid; grid-template-columns: 42px minmax(0, 1fr); gap: 12px; min-height: 192px; padding: 17px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); box-shadow: 0 2px 3px rgb(0 0 0 / 2%); transition: border-color .16s, box-shadow .16s; }
 .component-card:hover { border-color: color-mix(in srgb, var(--accent) 40%, var(--border)); box-shadow: 0 4px 16px rgb(0 0 0 / 6%); }
 .component-icon { display: grid; width: 42px; height: 42px; place-items: center; border-radius: 8px; }

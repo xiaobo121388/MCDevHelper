@@ -38,7 +38,12 @@ export function DialogApp({ request }: { request: DialogRequest }) {
     try {
       await Promise.all([
         api.settings().then((value) => { if (current()) setSettings(value); }),
-        request.kind === "component" ? api.component(request.componentId).then((value) => { if (current()) setComponent(value); }) :
+        request.kind === "component" ? api.component(request.componentId).then((value) => {
+          if (!current()) return;
+          setComponent(previous => previous?.path === value.path && previous.modified_at === value.modified_at
+            ? { ...value, size_bytes: value.size_bytes ?? previous.size_bytes }
+            : value);
+        }) :
         request.kind === "create" ? api.sources().then((value) => { if (current()) setSources(value); }) :
         request.kind === "warnings" ? api.refresh().then((result) => {
           if (current()) { setSources(result.sources); setWarnings(result.warnings); setIgnored(readIgnoredWarningKeys()); }

@@ -35,11 +35,31 @@ const LATEST_RELEASE_API: &str =
 const GITHUB_API_VERSION: &str = "2026-03-10";
 
 type CommandResult<T> = std::result::Result<T, ErrorPayload>;
+type SizeJob = tokio::sync::OnceCell<CommandResult<Option<u64>>>;
+
+// A card and its configuration window can ask for the same large directory.
+// Share only work in progress. Completed sizes never outlive their callers.
+#[derive(Default)]
+struct SizeJobs(tokio::sync::Mutex<std::collections::HashMap<String, std::sync::Weak<SizeJob>>>);
+
+impl SizeJobs {
+    async fn acquire(&self, id: &str) -> Arc<SizeJob> {
+        let mut jobs = self.0.lock().await;
+        jobs.retain(|_, job| job.strong_count() > 0);
+        if let Some(job) = jobs.get(id).and_then(std::sync::Weak::upgrade) {
+            return job;
+        }
+        let job = Arc::new(SizeJob::new());
+        jobs.insert(id.to_owned(), Arc::downgrade(&job));
+        job
+    }
+}
 
 struct AppState {
     index: LocalIndex,
     exports: CustomExportService,
     quick_exports: Arc<AtomicUsize>,
+    size_jobs: SizeJobs,
 }
 
 struct QuickExportActivity(Arc<AtomicUsize>);
@@ -64,6 +84,7 @@ impl AppState {
             exports: CustomExportService::new(index.clone())?,
             index,
             quick_exports: Arc::new(AtomicUsize::new(0)),
+            size_jobs: SizeJobs::default(),
         })
     }
 
@@ -173,7 +194,10 @@ fn mcp_client_config() -> CommandResult<String> {
 #[tauri::command]
 async fn refresh_components(state: State<'_, AppState>) -> CommandResult<DiscoveryResult> {
     let index = state.index.clone();
-    background(move || DiscoveryService::new(index).refresh()).await
+    let result = background(move || DiscoveryService::new(index).refresh_metadata()).await?;
+    // A refresh can replace or move a project while a previous measurement is running.
+    state.size_jobs.0.lock().await.clear();
+    Ok(result)
 }
 
 #[tauri::command]
@@ -182,7 +206,24 @@ async fn get_component(
     component_id: String,
 ) -> CommandResult<ComponentSummary> {
     let index = state.index.clone();
-    background(move || ComponentService::new(index).get_component(&component_id)).await
+    background(move || DiscoveryService::new(index).get_indexed_metadata(&component_id)).await
+}
+
+#[tauri::command]
+async fn component_size(
+    state: State<'_, AppState>,
+    component_id: String,
+) -> CommandResult<Option<u64>> {
+    let index = state.index.clone();
+    let job = state.size_jobs.acquire(&component_id).await;
+    job.get_or_init(|| {
+        background(move || {
+            let component = ComponentService::new(index).get_component(&component_id)?;
+            Ok(component.size_bytes)
+        })
+    })
+    .await
+    .clone()
 }
 
 #[tauri::command]
@@ -489,6 +530,7 @@ pub fn run() {
             app_update_error,
             mcp_client_config,
             refresh_components,
+            component_size,
             get_component,
             list_sources,
             add_single_component,
@@ -539,6 +581,18 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::{GitHubRelease, UpdateCheckResult, nearest_existing_directory, release_is_newer};
+
+    #[tokio::test]
+    async fn only_concurrent_size_requests_for_the_same_id_are_shared() {
+        let jobs = super::SizeJobs::default();
+        let first = jobs.acquire("a").await;
+        let second = jobs.acquire("a").await;
+        assert!(std::sync::Arc::ptr_eq(&first, &second));
+        assert!(!std::sync::Arc::ptr_eq(&first, &jobs.acquire("b").await));
+        first.set(Ok(Some(123))).unwrap();
+        drop((first, second));
+        assert!(jobs.acquire("a").await.get().is_none());
+    }
 
     #[test]
     fn quick_export_activity_tracks_all_workers_until_completion() {

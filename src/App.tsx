@@ -49,6 +49,8 @@ import { DEFAULT_QUICK_EXPORT, QuickExportButton, QuickExportOptions, useQuickEx
 import { AppearanceSettings } from "./AppearanceSettings";
 import { applyAppearance } from "./appearance";
 import { mergeComponent } from "./workspace";
+import { ComponentSlot } from "./ComponentSlot";
+import { knownSize, useComponentSize, useSizeOrder } from "./componentSizes";
 import { WindowChrome } from "./WindowChrome";
 import { usePlugins } from "./usePlugins";
 import { PluginSettings } from "./PluginManager";
@@ -129,19 +131,24 @@ export function App() {
     else setModal(value);
   };
   const showComponent = (component: ComponentSummary) => {
-    if (nativeWindows) void openDialogWindow({ kind: "component", componentId: component.id, initialComponent: component, initialSettings: settings }).catch((error) => setNotice(errorMessage(error)));
-    else setSelected(component);
+    if (nativeWindows) {
+      const initialComponent = { ...component, size_bytes: knownSize(component) ?? null };
+      void openDialogWindow({ kind: "component", componentId: component.id, initialComponent, initialSettings: settings }).catch((error) => setNotice(errorMessage(error)));
+    } else setSelected(component);
   };
 
+  const scanRevision = useRef(0);
   const refresh = useCallback(async () => {
     if (!desktop) {
       setLoading(false);
       return;
     }
     setLoading(true);
+    const scan = ++scanRevision.current;
     const before = revision.current;
     try {
       let next = await api.refresh();
+      if (scan !== scanRevision.current) return;
       for (const change of changes.current.values()) {
         if (change.revision > before) next = mergeComponent(next, change.component);
       }
@@ -154,14 +161,14 @@ export function App() {
         return pruned;
       });
     } catch (error) {
-      setNotice(errorMessage(error));
+      if (scan === scanRevision.current) setNotice(errorMessage(error));
     } finally {
-      setLoading(false);
+      if (scan === scanRevision.current) setLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    void refresh();
+    if (!scanRevision.current) void refresh();
   }, [refresh]);
 
   useEffect(() => {
@@ -231,20 +238,32 @@ export function App() {
     () => [...new Set(result.components.flatMap((component) => component.tags))].sort(),
     [result.components],
   );
-  const components = useMemo(() => {
+  const searchIndex = useMemo(() => result.components.map(component =>
+    [component.name, component.path].join("\n").toLocaleLowerCase()), [result.components]);
+  const matches = useMemo(() => {
     const needle = query.trim().toLocaleLowerCase();
-    const filtered = result.components.filter((component) => {
+    return result.components.filter((component, index) => {
       if (kind === "favorites" && !component.favorite) return false;
       if (kind !== "all" && kind !== "favorites" && component.kind !== kind) return false;
       if (tag !== "all" && !component.tags.includes(tag)) return false;
-      return !needle || `${component.name}\n${component.path}`.toLocaleLowerCase().includes(needle);
+      return !needle || searchIndex[index].includes(needle);
     });
+  }, [kind, query, result.components, searchIndex, tag]);
+  const sizesReady = useSizeOrder(matches, sortKey === "size");
+  const components = useMemo(() => {
+    if (!sizesReady) return matches;
     const direction = sortDirection === "asc" ? 1 : -1;
-    return filtered.sort((left, right) => {
+    return [...matches].sort((left, right) => {
+      if (sortKey === "size") {
+        const a = knownSize(left);
+        const b = knownSize(right);
+        if (a == null || b == null) return Number(a == null) - Number(b == null);
+        return (a - b) * direction || byName.compare(left.name, right.name);
+      }
       const compared = compareComponents(left, right, sortKey);
-      return compared * direction || left.name.localeCompare(right.name, "zh-CN");
+      return compared * direction || byName.compare(left.name, right.name);
     });
-  }, [kind, query, result.components, sortDirection, sortKey, tag]);
+  }, [matches, sizesReady, sortDirection, sortKey]);
   const visibleWarnings = useMemo(
     () => result.warnings.filter((warning) => !ignoredWarningKeys.has(warningKey(warning))),
     [ignoredWarningKeys, result.warnings],
@@ -320,11 +339,11 @@ export function App() {
           <label className="select-box sort-box"><ArrowDownUp size={16} /><select aria-label="排序字段" value={sortKey} onChange={(event) => { const value = event.target.value as SortKey; setSortKey(value); setSortDirection(value === "name" ? "asc" : "desc"); }}><option value="updated">MCS 时间</option><option value="name">名称</option><option value="modified">修改日期</option><option value="created">创建日期</option><option value="size">大小</option></select></label>
           <button className="icon-button" aria-label="切换排序方向" title={sortDirection === "desc" ? "当前倒序" : "当前正序"} onClick={() => setSortDirection((value) => value === "desc" ? "asc" : "desc")}><span className={sortDirection === "desc" ? "sort-direction desc" : "sort-direction"}>↑</span></button>
           <div className="toolbar-launch-actions">
-            <button className="icon-button" aria-label="刷新组件" title="刷新组件" onClick={() => void refresh()}><RefreshCw size={17} className={loading ? "spin" : ""} /></button>
+            <button className="icon-button" aria-label="刷新组件" title="刷新组件" disabled={loading} onClick={() => void refresh()}><RefreshCw size={17} className={loading ? "spin" : ""} /></button>
             <BlankGameButton mcdk={mcdk} iconOnly />
           </div>
           {ignoredWarningCount > 0 && <button className="ignored-warning-button" onClick={() => showModal("warnings")}><EyeOff size={14} />已忽略 {ignoredWarningCount} 个问题</button>}
-          <span className="result-count">{components.length} 个组件</span>
+          <span className="result-count">{components.length} 个组件{!sizesReady && " · 正在统计大小"}</span>
         </section>
 
         {visibleWarnings.length > 0 && <button className="warning-line" onClick={() => showModal("warnings")}><TriangleAlert size={17} /><span>有 {visibleWarnings.length} 个扫描问题，点击查看具体原因并处理。</span><ChevronRight size={16} /></button>}
@@ -332,10 +351,12 @@ export function App() {
         {quickExport.task && <div className="quick-export-task"><CustomExportTaskPanel controller={quickExport} /></div>}
 
         <section className="component-grid" aria-live="polite">
-          {components.map((component) => <ComponentCard key={component.id} component={component} pluginActions={<PluginCommandMenu controller={plugins} componentId={component.id} />} mcdk={mcdk} settings={settings} quickExport={quickExport} onOpen={() => showComponent(component)} onUpdate={(updated, message) => {
-            acceptComponent(updated);
-            setNotice(message);
-          }} onNotice={setNotice} />)}
+          {components.map((component, index) => <ComponentSlot key={component.id} initial={index < 12}>
+            <ComponentCard component={component} pluginActions={<PluginCommandMenu controller={plugins} componentId={component.id} />} mcdk={mcdk} settings={settings} quickExport={quickExport} onOpen={() => showComponent(component)} onUpdate={(updated, message) => {
+              acceptComponent(updated);
+              setNotice(message);
+            }} onNotice={setNotice} />
+          </ComponentSlot>)}
           {!loading && components.length === 0 && (
             <div className="empty-state">
               <span><Boxes size={28} /></span>
@@ -460,6 +481,7 @@ export function WarningsDialog({ warnings, sources, ignoredKeys, onIgnore, onRem
 
 function ComponentCard({ component, pluginActions, mcdk, settings, quickExport, onOpen, onUpdate, onNotice }: { component: ComponentSummary; pluginActions?: ReactNode; mcdk: McdkController; settings: AppSettings; quickExport: QuickExportController; onOpen: () => void; onUpdate: (component: ComponentSummary, message: string) => void; onNotice: (text: string) => void }) {
   const [favoriteBusy, setFavoriteBusy] = useState(false);
+  const size = useComponentSize(component);
   const icon = component.kind === "addon" ? <Box /> : component.kind === "material" ? <Palette /> : <Map />;
   const openDirectory = async () => {
     try { await api.openDirectory(component.id); } catch (error) { onNotice(errorMessage(error)); }
@@ -480,7 +502,7 @@ function ComponentCard({ component, pluginActions, mcdk, settings, quickExport, 
     }
   };
   return (
-    <article className="component-card">
+    <>
       <div className={`component-icon ${component.kind}`}>{icon}</div>
       <div className="component-heading">
         <div><h2 title={component.name}>{component.name}</h2><p title={component.path}>{component.path}</p></div>
@@ -494,10 +516,10 @@ function ComponentCard({ component, pluginActions, mcdk, settings, quickExport, 
       </div>
       <div className="tag-row">{component.tags.length ? component.tags.map((value) => <span key={value}><Hash size={11} />{value}</span>) : <em>暂无标签</em>}</div>
       <footer>
-        <span>{formatDate(component.modified_at)} · {formatBytes(component.size_bytes)}</span>
+        <span>{formatDate(component.modified_at)} · {formatBytes(size)}</span>
         <div>{pluginActions}<LaunchGameButton componentId={component.id} name={component.name} mcdk={mcdk} disabled={!!quickExport.busyId} /><button title="打开目录" onClick={() => void openDirectory()}><FolderOpen size={16} /></button><button title="用 VS Code 打开" onClick={() => void openCode()}><Code2 size={16} /></button><QuickExportButton component={component} settings={settings} controller={quickExport} running={mcdk.count(component.id) > 0} /></div>
       </footer>
-    </article>
+    </>
   );
 }
 
@@ -758,6 +780,7 @@ export function SettingsDialog({ settings: initialSettings, mcdk, updater, onSet
 
 export function ComponentDialog({ component, running = false, onClose, onDone, onNotice }: { component: ComponentSummary; running?: boolean; onClose: () => void; onDone: (message: string, operation: OperationResult, refreshAfter: boolean) => void; onNotice: (message: string) => void }) {
   const [section, setSection] = useState<ConfigSection>("info");
+  const size = useComponentSize(component);
   const [displayName, setDisplayName] = useState(component.name);
   const [tags, setTags] = useState(component.tags.join(", "));
   const [favorite, setFavorite] = useState(component.favorite);
@@ -820,7 +843,7 @@ export function ComponentDialog({ component, running = false, onClose, onDone, o
           <aside className="config-summary" aria-label="项目概览"><h3>项目概览</h3><dl>
             <dt>包版本</dt><dd>{component.version?.join(".") ?? "未声明"}</dd>
             <dt>清单文件</dt><dd>{component.manifests.length} 个</dd>
-            <dt>组件大小</dt><dd>{formatBytes(component.size_bytes)}</dd>
+            <dt>组件大小</dt><dd>{formatBytes(size)}</dd>
             <dt>修改时间</dt><dd>{formatDate(component.modified_at)}</dd>
           </dl>{running && <p className="config-running">MCDK 运行中</p>}</aside>
         </div>
@@ -866,11 +889,25 @@ function DialogActions({ busy, disabled = false, onClose, submit }: { busy: bool
 interface DialogProps { onClose: () => void; onDone: (message: string, operation?: OperationResult, refreshAfter?: boolean) => void; }
 function countKind(components: ComponentSummary[], kind: ComponentKind) { return components.filter((component) => component.kind === kind).length; }
 function originText(component: ComponentSummary) { if (component.mcs) return "MCStudio"; if (component.origin.kind === "single") return "单独路径"; return "组件库"; }
-function formatDate(value?: string) { if (!value) return "时间未知"; return new Intl.DateTimeFormat("zh-CN", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }).format(new Date(value)); }
-function formatBytes(value = 0) { if (value < 1024) return `${value} B`; const units = ["KB", "MB", "GB", "TB"]; let size = value / 1024; let unit = units[0]; for (let index = 1; size >= 1024 && index < units.length; index += 1) { size /= 1024; unit = units[index]; } return `${size >= 10 ? size.toFixed(0) : size.toFixed(1)} ${unit}`; }
-function compareComponents(left: ComponentSummary, right: ComponentSummary, key: SortKey) {
-  if (key === "name") return left.name.localeCompare(right.name, "zh-CN", { numeric: true, sensitivity: "base" });
-  if (key === "size") return (left.size_bytes ?? 0) - (right.size_bytes ?? 0);
+const dateFormatter = new Intl.DateTimeFormat("zh-CN", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+const byName = new Intl.Collator("zh-CN");
+const byNumericName = new Intl.Collator("zh-CN", { numeric: true, sensitivity: "base" });
+function formatDate(value?: string) { return value ? dateFormatter.format(new Date(value)) : "时间未知"; }
+function formatBytes(value: number | null | undefined) {
+  if (value === undefined) return "大小计算中";
+  if (value === null) return "大小未知";
+  if (value < 1024) return `${value} B`;
+  const units = ["KB", "MB", "GB", "TB"];
+  let size = value / 1024;
+  let unit = units[0];
+  for (let index = 1; size >= 1024 && index < units.length; index += 1) {
+    size /= 1024;
+    unit = units[index];
+  }
+  return `${size >= 10 ? size.toFixed(0) : size.toFixed(1)} ${unit}`;
+}
+function compareComponents(left: ComponentSummary, right: ComponentSummary, key: Exclude<SortKey, "size">) {
+  if (key === "name") return byNumericName.compare(left.name, right.name);
   const field = key === "updated" ? "updated_at" : key === "created" ? "created_at" : "modified_at";
   return Date.parse(left[field] ?? "1970-01-01") - Date.parse(right[field] ?? "1970-01-01");
 }

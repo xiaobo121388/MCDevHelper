@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
   desktop: true,
   refresh: vi.fn(),
+  componentSize: vi.fn(),
   settings: vi.fn(),
   setSettings: vi.fn(),
   delete: vi.fn(),
@@ -53,6 +54,7 @@ vi.mock("./api", () => ({
   get desktop() { return mocks.desktop; },
   api: {
     refresh: mocks.refresh,
+    componentSize: mocks.componentSize,
     settings: mocks.settings,
     setSettings: mocks.setSettings,
     delete: mocks.delete,
@@ -118,6 +120,7 @@ describe("component workspace filters", () => {
     window.localStorage.clear();
     window.localStorage.setItem("mcdh.last-launched-version", "1.1.0");
     mocks.refresh.mockReset();
+    mocks.componentSize.mockReset();
     mocks.settings.mockReset().mockResolvedValue({
       developer_nickname: "MCDH",
       developer_account: "mcdh@local.invalid",
@@ -481,6 +484,66 @@ describe("component workspace filters", () => {
     expect(await screen.findByText(/MCDK 启动器异常退出（代码 7）/)).toBeInTheDocument();
     view.unmount();
     expect(stop).toHaveBeenCalledTimes(1);
+  });
+
+  it("searches offscreen components without scanning the whole library or waiting for sizes", async () => {
+    const components = Array.from({ length: 80 }, (_, i) => ({
+      ...launchComponent, id: String(i), name: "模组" + i, path: "D:/Project/" + i, size_bytes: null,
+    }));
+    let finish!: (size: number) => void;
+    const pending = new Promise<number>(resolve => { finish = resolve; });
+    mocks.componentSize.mockReturnValue(pending);
+    mocks.refresh.mockResolvedValue({ components, sources: [], warnings: [] });
+    vi.stubGlobal("IntersectionObserver", class { observe() {} unobserve() {} });
+    try {
+      render(<App />);
+      await screen.findByText("80 个组件");
+      expect(screen.getAllByRole("article").length).toBeLessThan(80);
+      expect(mocks.componentSize).toHaveBeenCalledTimes(3);
+      fireEvent.change(screen.getByPlaceholderText("搜索名称或路径"), { target: { value: "project/79" } });
+      expect(screen.getByText("模组79")).toBeInTheDocument();
+      expect(screen.getByText(/大小计算中/)).toBeInTheDocument();
+      await act(async () => finish(0));
+      expect(await screen.findByText(/· 0 B/)).toBeInTheDocument();
+      expect(mocks.componentSize).toHaveBeenCalledTimes(4);
+      expect(mocks.refresh).toHaveBeenCalledOnce();
+    } finally { vi.unstubAllGlobals(); }
+  });
+
+  it("deduplicates pending sizes and sorts once, with unavailable sizes last", async () => {
+    const components = ["small", "large", "missing"].map(id => ({ ...launchComponent, id, name: id, size_bytes: null }));
+    let finish!: (size: number) => void;
+    mocks.componentSize.mockImplementation(async (id: string) => {
+      if (id === "missing") throw new Error("removed");
+      if (id === "small") return 0;
+      return new Promise<number>(resolve => { finish = resolve; });
+    });
+    mocks.refresh.mockResolvedValue({ components, sources: [], warnings: [] });
+    render(<App />);
+    await screen.findByText(/大小未知/);
+    fireEvent.change(screen.getByRole("combobox", { name: "排序字段" }), { target: { value: "size" } });
+    expect(screen.getByText(/正在统计大小/)).toBeInTheDocument();
+    await act(async () => finish(2048));
+    const names = () => screen.getAllByRole("article").map(card => within(card).getByRole("heading").textContent);
+    expect(names()).toEqual(["large", "small", "missing"]);
+    fireEvent.click(screen.getByRole("button", { name: "切换排序方向" }));
+    expect(names()).toEqual(["small", "large", "missing"]);
+    expect(mocks.componentSize).toHaveBeenCalledTimes(3);
+  });
+
+  it("ignores measurements from an earlier refresh of the same component", async () => {
+    let finish!: (size: number) => void;
+    mocks.refresh.mockImplementation(async () => ({
+      components: [{ ...launchComponent, size_bytes: null }], sources: [], warnings: [],
+    }));
+    mocks.componentSize.mockReturnValueOnce(new Promise(resolve => { finish = resolve; })).mockResolvedValueOnce(1024);
+    render(<App />);
+    await screen.findByText(/大小计算中/);
+    fireEvent.click(screen.getByRole("button", { name: "刷新组件" }));
+    await screen.findByText(/1.0 KB/);
+    await act(async () => finish(2048));
+    expect(screen.getByText(/1.0 KB/)).toBeInTheDocument();
+    expect(mocks.componentSize).toHaveBeenCalledTimes(2);
   });
 
   it("filters discovered cards by category, search text, and tag", async () => {

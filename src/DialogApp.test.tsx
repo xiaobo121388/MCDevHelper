@@ -131,6 +131,13 @@ describe("standalone dialog application", () => {
     expect(mocks.sources).not.toHaveBeenCalled();
   });
 
+  it("keeps the card size when the same project returns metadata without a measurement", async () => {
+    mocks.component.mockResolvedValue({ ...component, size_bytes: null, name: "最新名称" });
+    render(<DialogApp request={{ kind: "component", componentId: "test", initialComponent: component }} />);
+    await screen.findByDisplayValue("最新名称");
+    expect(screen.getByText("1 B")).toBeInTheDocument();
+  });
+
   it("starts the component lookup without waiting for settings", () => {
     mocks.settings.mockReturnValue(new Promise(() => {}));
     mocks.component.mockReturnValue(new Promise(() => {}));

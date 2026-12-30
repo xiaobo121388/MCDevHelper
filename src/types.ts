@@ -90,7 +90,7 @@ export interface ComponentSummary {
   updated_at?: string;
   modified_at?: string;
   created_at?: string;
-  size_bytes: number;
+  size_bytes: number | null;
 }
 
 export interface DiscoveryWarning {
