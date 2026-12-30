@@ -253,7 +253,7 @@ pub fn update_library(
     if path.trim().is_empty() || path.len() > 32768 {
         return Err(invalid("皮肤路径无效"));
     }
-    let mut items = library(index, component_id)?;
+    let mut items: Vec<CustomSkin> = store.read(&format!("skin-library:{component_id}"))?;
     let requested = if remove {
         path.to_owned()
     } else {

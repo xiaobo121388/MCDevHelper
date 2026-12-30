@@ -29,6 +29,23 @@ describe("MCDK visual configuration", () => {
   });
   afterEach(cleanup);
 
+  it("discovers games immediately and debounces only typed paths", async () => {
+    vi.useFakeTimers();
+    try {
+      mount();
+      await act(async () => {});
+      expect(mocks.games).toHaveBeenCalledWith("test", "");
+      expect(mocks.library).not.toHaveBeenCalled();
+      const input = screen.getByRole("textbox", { name: "游戏程序" });
+      for (const value of ["D", "D:/game.exe"]) fireEvent.change(input, { target: { value } });
+      expect(mocks.games).toHaveBeenCalledTimes(1);
+      await act(async () => { await vi.advanceTimersByTimeAsync(250); });
+      expect(mocks.games).toHaveBeenCalledTimes(2);
+      expect(mocks.games).toHaveBeenLastCalledWith("test", "D:/game.exe");
+      expect(mocks.catalog).not.toHaveBeenCalled();
+    } finally { vi.useRealTimers(); }
+  });
+
   it("does not write or browse on load, and sends only changed fields", async () => {
     mount(); await ready(); expect(mocks.save).not.toHaveBeenCalled(); expect(mocks.open).not.toHaveBeenCalled();
     tab("世界"); fireEvent.change(screen.getByRole("textbox", { name: "世界名称" }), { target: { value: "Changed" } });
@@ -140,6 +157,8 @@ describe("MCDK visual configuration", () => {
     mount(); await ready(); expect(screen.getByRole("textbox", { name: "游戏程序" })).toHaveValue("");
     await choose("游戏版本", "3.10.0.12 · MCStudio");
     expect(screen.getByRole("textbox", { name: "游戏程序" })).toHaveValue(path);
+    expect(mocks.library).not.toHaveBeenCalled();
+    tab("皮肤");
     await waitFor(() => expect(mocks.catalog).toHaveBeenCalledWith(path));
     expect(mocks.save).not.toHaveBeenCalled(); expect(mocks.launch).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "保存" })); await screen.findByText("配置已保存");

@@ -161,6 +161,11 @@ impl DiscoveryService {
     }
 
     pub(crate) fn get_indexed(&self, id: &str) -> Result<ComponentSummary> {
+        self.get_indexed_metadata(id).map(with_size)
+    }
+
+    /// Validate the indexed component and read its manifests without walking its contents.
+    pub fn get_indexed_metadata(&self, id: &str) -> Result<ComponentSummary> {
         let path = self
             .index
             .component_path(id)?
@@ -171,6 +176,7 @@ impl DiscoveryService {
 
     pub(crate) fn register_component(&self, path: &Path) -> Result<ComponentSummary> {
         self.inspect_indexed_path(&canonicalize(path)?, true)
+            .map(with_size)
     }
 
     fn inspect_indexed_path(&self, path: &Path, register: bool) -> Result<ComponentSummary> {
@@ -390,7 +396,7 @@ impl DiscoveryService {
         }
         let is_single = matches!(origin_kind(&origin), SourceKind::Single);
         match self.inspect(&canonical, origin, mcs_context, Some(warnings)) {
-            Ok(component) => components.push(component),
+            Ok(component) => components.push(with_size(component)),
             Err(CoreError::InvalidComponent(_)) => {
                 if is_single {
                     warnings.push(DiscoveryWarning {
@@ -488,7 +494,6 @@ impl DiscoveryService {
             .and_then(Value::as_str)
             .and_then(parse_mcs_time)
             .or(modified_at);
-        let size_bytes = directory_size(path);
         let id = self.index.component_id(path)?;
         let tags = match &component_metadata {
             Some(metadata) => metadata.tags.clone(),
@@ -513,7 +518,7 @@ impl DiscoveryService {
             updated_at,
             modified_at,
             created_at,
-            size_bytes,
+            size_bytes: None,
         })
     }
 }
@@ -635,6 +640,11 @@ fn parse_mcs_time(value: &str) -> Option<DateTime<Utc>> {
         }
     }
     None
+}
+
+fn with_size(mut component: ComponentSummary) -> ComponentSummary {
+    component.size_bytes = Some(directory_size(&component.path));
+    component
 }
 
 fn directory_size(root: &Path) -> u64 {
@@ -1102,6 +1112,6 @@ mod tests {
         assert!(component.updated_at.is_some());
         assert!(component.modified_at.is_some());
         assert!(component.created_at.is_some());
-        assert!(component.size_bytes > 0);
+        assert!(component.size_bytes.unwrap() > 0);
     }
 }

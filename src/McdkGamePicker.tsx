@@ -1,6 +1,6 @@
 import { open } from "@tauri-apps/plugin-dialog";
 import { FolderOpen, Monitor, RefreshCw } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { errorMessage } from "./api";
 import { editorApi, normalizeSkinPath, type GameCatalog } from "./mcdkEditorApi";
 import { McdkChoice } from "./McdkChoice";
@@ -11,13 +11,18 @@ export function McdkGamePicker({ componentId, value, change, disabled }: { compo
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [refresh, setRefresh] = useState(0);
+  const typedPath = useRef<string | null>(null);
   useEffect(() => {
     let active = true;
     setLoading(true); setError(""); setCatalog({ installations: [], warnings: [] });
-    const timer = setTimeout(() => {
+    const discover = () => {
       void editorApi.games(componentId, value).then(result => { if (active) setCatalog(result); })
         .catch(e => { if (active) setError(errorMessage(e)); }).finally(() => { if (active) setLoading(false); });
-    }, 250);
+    };
+    const typing = typedPath.current === value;
+    typedPath.current = null;
+    const timer = typing ? setTimeout(discover, 250) : undefined;
+    if (!typing) discover();
     return () => { active = false; clearTimeout(timer); };
   }, [componentId, value, refresh]);
   const selected = catalog.installations.find(item => normalizeSkinPath(item.path) === normalizeSkinPath(catalog.selected_path ?? value));
@@ -35,7 +40,10 @@ export function McdkGamePicker({ componentId, value, change, disabled }: { compo
       ]} />
       <button type="button" aria-label="刷新游戏版本" title="刷新游戏版本" disabled={disabled || loading} onClick={() => setRefresh(v => v + 1)}><RefreshCw size={16} className={loading ? "spin" : ""} /></button>
     </span></EditorField>
-    <EditorField label="游戏程序"><span className="mcdk-input-action"><input aria-label="游戏程序" value={value} onChange={e => change("game_executable_path", e.target.value)} placeholder="Minecraft.Windows.exe" /><button type="button" title="选择游戏程序" aria-label="选择游戏程序" disabled={disabled} onClick={() => void browse()}><FolderOpen size={16} /></button></span></EditorField>
+    <EditorField label="游戏程序"><span className="mcdk-input-action"><input aria-label="游戏程序" value={value} onChange={e => {
+      typedPath.current = e.target.value;
+      change("game_executable_path", e.target.value);
+    }} placeholder="Minecraft.Windows.exe" /><button type="button" title="选择游戏程序" aria-label="选择游戏程序" disabled={disabled} onClick={() => void browse()}><FolderOpen size={16} /></button></span></EditorField>
     {loading && <p className="mcdk-field-status" role="status">正在检测本机游戏版本</p>}
     {!loading && !catalog.installations.length && !error && <p className="mcdk-field-status">未发现已安装的游戏版本</p>}
     {error && <p role="alert" className="mcdk-editor-error">{error}</p>}

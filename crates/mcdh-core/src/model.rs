@@ -210,7 +210,8 @@ pub struct ComponentSummary {
     pub updated_at: Option<DateTime<Utc>>,
     pub modified_at: Option<DateTime<Utc>>,
     pub created_at: Option<DateTime<Utc>>,
-    pub size_bytes: u64,
+    /// None for metadata-only lookups that skip recursive directory traversal.
+    pub size_bytes: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -25,6 +25,23 @@ fn edit(key: &str, value: Value) -> ConfigEdit {
 }
 
 #[test]
+fn launch_target_skips_size_but_still_validates_the_component() {
+    let (_temp, index, id, path) = fixture();
+    let store = McdkStore::new(index.clone());
+    let target = store.launch_target(&id).unwrap();
+    assert_eq!(target.size_bytes, None);
+    assert_eq!(target.path.join(".mcdev.json"), path);
+    let detail = crate::ComponentService::new(index.clone())
+        .get_component(&id)
+        .unwrap();
+    assert!(detail.size_bytes.unwrap() > 0);
+    fs::remove_file(target.path.join("manifest.json")).unwrap();
+    assert!(load(&index, &id).is_err());
+    assert!(save(&index, &id, None, &[edit("world_name", json!("World"))]).is_err());
+    assert!(!path.exists());
+}
+
+#[test]
 fn missing_config_is_read_only_until_explicit_save() {
     let (_temp, index, id, path) = fixture();
     let before = load(&index, &id).unwrap();

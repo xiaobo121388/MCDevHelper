@@ -18,6 +18,7 @@ export function McdkEditor({ componentId, onClose, running = false, canLaunch = 
   const [snapshot, setSnapshot] = useState<ConfigSnapshot | null>(null);
   const [edits, setEdits] = useState<Record<string, ConfigEdit>>({});
   const [tab, setTab] = useState<string>("launch");
+  const [skinOpened, setSkinOpened] = useState(false);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [skinBusy, setSkinBusy] = useState(false);
@@ -112,13 +113,16 @@ export function McdkEditor({ componentId, onClose, running = false, canLaunch = 
         <button type="submit" value="launch" className="button primary" disabled={locked || loading || running || !snapshot || !canLaunch}><Play size={16} />保存并启动</button>}
     </div></div>
     {error && <div className="mcdk-editor-error" role="alert">{error}</div>}{notice && <div className="mcdk-editor-notice" role="status">{notice}</div>}
-    <div className="mcdk-editor-body"><nav className="mcdk-editor-tabs" aria-label="配置分类">{tabs.map(({ id, label, icon: Icon }) => <button type="button" key={id} aria-current={tab === id ? "page" : undefined} onClick={() => setTab(id)}><Icon size={17} /><span>{label}</span></button>)}</nav>
+    <div className="mcdk-editor-body"><nav className="mcdk-editor-tabs" aria-label="配置分类">{tabs.map(({ id, label, icon: Icon }) => <button type="button" key={id} aria-current={tab === id ? "page" : undefined} onClick={() => {
+      if (id === "skin") setSkinOpened(true);
+      setTab(id);
+    }}><Icon size={17} /><span>{label}</span></button>)}</nav>
       <fieldset className="mcdk-editor-content" disabled={controlsDisabled}>
         {loading ? <div className="mcdk-empty" role="status">正在读取 .mcdev.json</div> : snapshot && <>
           <section hidden={tab !== "launch"}><LaunchFields componentId={componentId} data={data} change={change} disabled={controlsDisabled || tab !== "launch"} /></section>
           <section hidden={tab !== "world"}><WorldFields data={data} change={change} /></section>
           <section hidden={tab !== "mods"}><ModFields data={data} change={change} onError={setError} /></section>
-          <section hidden={tab !== "skin"}><McdkSkinPicker componentId={componentId} data={data} change={change} onBusy={setSkinBusy} disabled={controlsDisabled || tab !== "skin"} /></section>
+          {skinOpened && <section hidden={tab !== "skin"}><McdkSkinPicker componentId={componentId} data={data} change={change} onBusy={setSkinBusy} disabled={controlsDisabled || tab !== "skin"} /></section>}
           <section hidden={tab !== "window"}><WindowFields data={data} change={change} /></section>
           <section hidden={tab !== "debug"}><AdvancedFields data={data} change={change} disabled={controlsDisabled || tab !== "debug"} /></section>
         </>}
