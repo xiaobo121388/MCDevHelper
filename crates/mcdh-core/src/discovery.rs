@@ -183,9 +183,17 @@ impl DiscoveryService {
         self.inspect_indexed_path(&scanner, &path, false)
     }
 
-    pub(crate) fn register_component(&self, path: &Path) -> Result<ComponentSummary> {
-        self.inspect_indexed_path(&self.scanner()?, &canonicalize(path)?, true)
-            .map(with_size)
+    pub(crate) fn register_component(
+        &self,
+        path: &Path,
+        defer_sizes: bool,
+    ) -> Result<ComponentSummary> {
+        let component = self.inspect_indexed_path(&self.scanner()?, &canonicalize(path)?, true)?;
+        Ok(if defer_sizes {
+            component
+        } else {
+            with_size(component)
+        })
     }
 
     fn scanner(&self) -> Result<Scanner> {

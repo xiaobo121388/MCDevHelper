@@ -40,6 +40,7 @@ pub struct ComponentService {
     discovery: DiscoveryService,
     template: TemplateService,
     mcs_work_roots: Option<Vec<PathBuf>>,
+    defer_sizes: bool,
 }
 
 impl ComponentService {
@@ -49,7 +50,14 @@ impl ComponentService {
             index,
             template: TemplateService,
             mcs_work_roots: None,
+            defer_sizes: false,
         }
+    }
+
+    /// The desktop UI schedules directory measurements after displaying the result.
+    pub fn with_deferred_sizes(mut self) -> Self {
+        self.defer_sizes = true;
+        self
     }
 
     #[cfg(test)]
@@ -420,7 +428,7 @@ impl ComponentService {
         };
         let temporary = temporary_zip_path(&destination);
         let component = if selected_source {
-            Some(self.discovery.get_indexed(&request.component_id)?)
+            Some(self.get_component(&request.component_id)?)
         } else {
             None
         };
@@ -551,7 +559,7 @@ impl ComponentService {
                 modified_files.extend(bump_manifest_versions(&path, options.version_part)?);
             }
             // Inspect before publishing so a metadata failure cannot leave an artifact with reverted UUIDs.
-            let updated = self.discovery.get_indexed(&request.component_id)?;
+            let updated = self.get_component(&request.component_id)?;
             progress(QuickExportPhase::Exporting);
             let mut result = exporter()?;
             modified_files.extend(result.modified_files);
@@ -639,7 +647,7 @@ impl ComponentService {
         }
         modified_files.push(write_component_metadata(&component.path, &metadata)?);
         self.index.set_tags(&component.path, &metadata.tags)?;
-        let updated = self.discovery.get_indexed(&request.component_id)?;
+        let updated = self.get_component(&request.component_id)?;
         Ok(OperationResult {
             component: Some(updated),
             actual_path: component.path,
@@ -654,7 +662,7 @@ impl ComponentService {
         crate::mcdk_session::assert_component_idle(&self.index, &path)?;
         let source = self.export_source(component_id)?;
         let modified_files = regenerate_manifest_identifiers(&source)?;
-        let updated = self.discovery.get_indexed(component_id)?;
+        let updated = self.get_component(component_id)?;
         Ok(OperationResult {
             component: Some(updated),
             actual_path: path,
@@ -672,7 +680,7 @@ impl ComponentService {
         crate::mcdk_session::assert_component_idle(&self.index, &path)?;
         let source = self.export_source(&request.component_id)?;
         let modified_files = bump_manifest_versions(&source, request.part)?;
-        let updated = self.discovery.get_indexed(&request.component_id)?;
+        let updated = self.get_component(&request.component_id)?;
         Ok(OperationResult {
             component: Some(updated),
             actual_path: path,
@@ -682,7 +690,11 @@ impl ComponentService {
     }
 
     pub fn get_component(&self, component_id: &str) -> Result<ComponentSummary> {
-        self.discovery.get_indexed(component_id)
+        if self.defer_sizes {
+            self.discovery.get_indexed_metadata(component_id)
+        } else {
+            self.discovery.get_indexed(component_id)
+        }
     }
 
     fn register_published_component(
@@ -691,7 +703,7 @@ impl ComponentService {
         warnings: &mut Vec<String>,
     ) -> Result<Option<ComponentSummary>> {
         self.index.component_id(path)?;
-        match self.discovery.register_component(path) {
+        match self.discovery.register_component(path, self.defer_sizes) {
             Ok(component) => Ok(Some(component)),
             Err(error) => {
                 warnings.push(format!("组件已保存，但读取组件信息失败：{error}"));
@@ -770,7 +782,7 @@ impl ComponentService {
     }
 
     fn find_component(&self, id: &str) -> Result<ComponentSummary> {
-        if self.mcs_work_roots.is_none() {
+        if !self.defer_sizes && self.mcs_work_roots.is_none() {
             return self.discovery.get(id);
         }
         self.current_components()?
@@ -793,6 +805,8 @@ impl ComponentService {
     fn current_components(&self) -> Result<Vec<ComponentSummary>> {
         let result = if let Some(roots) = &self.mcs_work_roots {
             self.discovery.refresh_with_mcs_work_roots(roots)?
+        } else if self.defer_sizes {
+            self.discovery.refresh_metadata()?
         } else {
             self.discovery.refresh()?
         };
@@ -1952,6 +1966,36 @@ mod tests {
                 .id,
             component.id
         );
+    }
+
+    #[test]
+    fn desktop_metadata_writes_return_immediately_without_measuring_the_project() {
+        let temp = tempfile::tempdir().unwrap();
+        let index = LocalIndex::open(temp.path().join("state/db")).unwrap();
+        let root = temp.path().join("project");
+        write_json(
+            &root.join("manifest.json"),
+            manifest("Selected", "data", Uuid::new_v4()),
+        );
+        index.add_source(SourceKind::Single, &root).unwrap();
+        let id = index.component_id(&root).unwrap();
+        let service = ComponentService::new(index);
+        let desktop = service.clone().with_deferred_sizes();
+        let result = desktop
+            .set_component_metadata(&SetComponentMetadataRequest {
+                component_id: id.clone(),
+                display_name: "New name".into(),
+                tags: vec![],
+                favorite: true,
+            })
+            .unwrap()
+            .component
+            .unwrap();
+        assert!(result.favorite);
+        assert_eq!(result.size_bytes, None);
+        let mut full = service.get_component(&id).unwrap();
+        assert!(full.size_bytes.take().unwrap() > 0);
+        assert_eq!(full, result);
     }
 
     #[test]

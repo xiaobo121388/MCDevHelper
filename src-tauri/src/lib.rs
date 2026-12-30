@@ -58,20 +58,20 @@ impl SizeJobs {
 struct AppState {
     index: LocalIndex,
     exports: CustomExportService,
-    quick_exports: Arc<AtomicUsize>,
+    component_jobs: Arc<AtomicUsize>,
     size_jobs: SizeJobs,
 }
 
-struct QuickExportActivity(Arc<AtomicUsize>);
+struct ComponentActivity(Arc<AtomicUsize>);
 
-impl QuickExportActivity {
+impl ComponentActivity {
     fn begin(count: &Arc<AtomicUsize>) -> Self {
         count.fetch_add(1, Ordering::AcqRel);
         Self(count.clone())
     }
 }
 
-impl Drop for QuickExportActivity {
+impl Drop for ComponentActivity {
     fn drop(&mut self) {
         self.0.fetch_sub(1, Ordering::AcqRel);
     }
@@ -83,13 +83,30 @@ impl AppState {
         Ok(Self {
             exports: CustomExportService::new(index.clone())?,
             index,
-            quick_exports: Arc::new(AtomicUsize::new(0)),
+            component_jobs: Arc::new(AtomicUsize::new(0)),
             size_jobs: SizeJobs::default(),
         })
     }
 
     fn service(&self) -> ComponentService {
-        ComponentService::new(self.index.clone())
+        ComponentService::new(self.index.clone()).with_deferred_sizes()
+    }
+
+    async fn run_operation<F>(&self, operation: F) -> CommandResult<OperationResult>
+    where
+        F: FnOnce(ComponentService) -> mcdh_core::Result<OperationResult> + Send + 'static,
+    {
+        if app_update::is_updating() {
+            return Err(mcdh_core::CoreError::Busy.payload());
+        }
+        let service = self.service();
+        let activity = ComponentActivity::begin(&self.component_jobs);
+        background(move || {
+            // Keep the close guard alive until the blocking worker actually exits.
+            let _activity = activity;
+            operation(service)
+        })
+        .await
     }
 }
 
@@ -272,8 +289,7 @@ async fn create_component(
     state: State<'_, AppState>,
     request: CreateComponentRequest,
 ) -> CommandResult<OperationResult> {
-    let index = state.index.clone();
-    background(move || ComponentService::new(index).create_component(&request)).await
+    state.run_operation(move |service| service.create_component(&request)).await
 }
 
 #[tauri::command]
@@ -281,24 +297,23 @@ async fn import_component(
     state: State<'_, AppState>,
     request: ImportComponentRequest,
 ) -> CommandResult<OperationResult> {
-    let index = state.index.clone();
-    background(move || ComponentService::new(index).import_component(&request)).await
+    state.run_operation(move |service| service.import_component(&request)).await
 }
 
 #[tauri::command]
-fn copy_component(
+async fn copy_component(
     state: State<'_, AppState>,
     request: CopyComponentRequest,
 ) -> CommandResult<OperationResult> {
-    core_result(state.service().copy_component(&request))
+    state.run_operation(move |service| service.copy_component(&request)).await
 }
 
 #[tauri::command]
-fn move_component(
+async fn move_component(
     state: State<'_, AppState>,
     request: MoveComponentRequest,
 ) -> CommandResult<OperationResult> {
-    core_result(state.service().move_component(&request))
+    state.run_operation(move |service| service.move_component(&request)).await
 }
 
 #[tauri::command]
@@ -306,8 +321,7 @@ async fn export_component(
     state: State<'_, AppState>,
     request: ExportComponentRequest,
 ) -> CommandResult<OperationResult> {
-    let index = state.index.clone();
-    background(move || ComponentService::new(index).export_component(&request)).await
+    state.run_operation(move |service| service.export_component(&request)).await
 }
 
 #[tauri::command]
@@ -335,12 +349,8 @@ async fn quick_export_component(
     request: QuickExportRequest,
     on_progress: tauri::ipc::Channel<QuickExportPhase>,
 ) -> CommandResult<OperationResult> {
-    if app_update::is_updating() { return Err(mcdh_core::CoreError::Busy.payload()); }
-    let index = state.index.clone();
-    let activity = QuickExportActivity::begin(&state.quick_exports);
-    background(move || {
-        let _activity = activity;
-        ComponentService::new(index).quick_export_component(&request, |phase| {
+    state.run_operation(move |service| {
+        service.quick_export_component(&request, |phase| {
             let _ = on_progress.send(phase);
         })
     })
@@ -358,27 +368,27 @@ fn set_quick_export_destination(
 }
 
 #[tauri::command]
-fn delete_component(
+async fn delete_component(
     state: State<'_, AppState>,
     component_id: String,
 ) -> CommandResult<OperationResult> {
-    core_result(state.service().delete_component(&component_id))
+    state.run_operation(move |service| service.delete_component(&component_id)).await
 }
 
 #[tauri::command]
-fn set_component_tags(
+async fn set_component_tags(
     state: State<'_, AppState>,
     request: SetComponentTagsRequest,
 ) -> CommandResult<OperationResult> {
-    core_result(state.service().set_component_tags(&request))
+    state.run_operation(move |service| service.set_component_tags(&request)).await
 }
 
 #[tauri::command]
-fn set_component_metadata(
+async fn set_component_metadata(
     state: State<'_, AppState>,
     request: SetComponentMetadataRequest,
 ) -> CommandResult<OperationResult> {
-    core_result(state.service().set_component_metadata(&request))
+    state.run_operation(move |service| service.set_component_metadata(&request)).await
 }
 
 #[tauri::command]
@@ -386,8 +396,7 @@ async fn regenerate_manifest_uuids(
     state: State<'_, AppState>,
     component_id: String,
 ) -> CommandResult<OperationResult> {
-    let index = state.index.clone();
-    background(move || ComponentService::new(index).regenerate_manifest_uuids(&component_id)).await
+    state.run_operation(move |service| service.regenerate_manifest_uuids(&component_id)).await
 }
 
 #[tauri::command]
@@ -395,8 +404,7 @@ async fn bump_manifest_version(
     state: State<'_, AppState>,
     request: BumpManifestVersionRequest,
 ) -> CommandResult<OperationResult> {
-    let index = state.index.clone();
-    background(move || ComponentService::new(index).bump_manifest_version(&request)).await
+    state.run_operation(move |service| service.bump_manifest_version(&request)).await
 }
 
 #[tauri::command]
@@ -488,10 +496,10 @@ pub fn run() {
         .plugin(tauri_plugin_shell::init())
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                let exporting = window.label() == "main"
-                    && (window.state::<AppState>().quick_exports.load(Ordering::Acquire) > 0
+                let busy = window.label() == "main"
+                    && (window.state::<AppState>().component_jobs.load(Ordering::Acquire) > 0
                         || window.state::<AppState>().exports.has_active_quick_export());
-                if app_update::is_updating() || exporting { api.prevent_close(); }
+                if app_update::is_updating() || busy { api.prevent_close(); }
             }
             if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {
                 window.app_handle().exit(0);
@@ -595,10 +603,10 @@ mod tests {
     }
 
     #[test]
-    fn quick_export_activity_tracks_all_workers_until_completion() {
+    fn component_activity_tracks_all_workers_until_completion() {
         let count = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        let first = super::QuickExportActivity::begin(&count);
-        let second = super::QuickExportActivity::begin(&count);
+        let first = super::ComponentActivity::begin(&count);
+        let second = super::ComponentActivity::begin(&count);
         assert_eq!(count.load(std::sync::atomic::Ordering::Acquire), 2);
         drop(first);
         assert_eq!(count.load(std::sync::atomic::Ordering::Acquire), 1);
