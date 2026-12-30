@@ -134,7 +134,12 @@ impl McdkStore {
             .open(&path)
             .map_err(|e| CoreError::io(&path, e))?;
         file.try_lock_exclusive().map_err(|e| {
-            if e.kind() == std::io::ErrorKind::WouldBlock {
+            // Windows reports ERROR_LOCK_VIOLATION instead of WouldBlock.
+            if e.kind() == std::io::ErrorKind::WouldBlock
+                || e.raw_os_error().is_some_and(|code| {
+                    Some(code) == fs2::lock_contended_error().raw_os_error()
+                })
+            {
                 CoreError::Busy
             } else {
                 CoreError::io(&path, e)
@@ -512,7 +517,7 @@ mod tests {
         let (first, first_path) = fixture(temp.path(), "1.0.0");
         let (second, second_path) = fixture(temp.path(), "2.0.0");
         let _lock = store.lock("state").unwrap();
-        assert!(store.lock("state").is_err());
+        assert!(matches!(store.lock("state"), Err(CoreError::Busy)));
         store.stage(&first, &first_path).unwrap();
         store.activate(&first).unwrap();
         store.stage(&second, &second_path).unwrap();

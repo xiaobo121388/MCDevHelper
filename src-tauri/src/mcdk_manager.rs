@@ -398,12 +398,26 @@ pub async fn set_mcdk_auto_update(
     manager: State<'_, McdkManager>,
     enabled: bool,
 ) -> CommandResult<McdkStatus> {
-    manager
-        .store
-        .set_auto_update(enabled)
-        .map_err(|e| e.payload())?;
-    manager.emit(&app);
-    manager.status().map_err(|e| e.payload())
+    let manager = manager.inner().clone();
+    save_auto_update(&manager.store, enabled).await.map_err(|e| e.payload())?;
+    let status = blocking(move || manager.status()).await.map_err(|e| e.payload())?;
+    let _ = app.emit(EVENT, &status);
+    Ok(status)
+}
+
+async fn save_auto_update(store: &McdkStore, enabled: bool) -> Result<()> {
+    // Initial verification of the bundled tools also holds the state lock.
+    // Retry only contention, with a deadline for a stuck external process.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+    loop {
+        let writer = store.clone();
+        match blocking(move || writer.set_auto_update(enabled)).await {
+            Err(CoreError::Busy) if tokio::time::Instant::now() < deadline => {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            result => return result,
+        }
+    }
 }
 
 #[tauri::command]
@@ -448,6 +462,20 @@ pub fn setup(app: &mut tauri::App) -> std::result::Result<(), Box<dyn std::error
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn preference_change_waits_for_initialization_without_repeating_the_write() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = McdkStore::new(LocalIndex::open(temp.path().join("db")).unwrap());
+        let lock = store.lock("state").unwrap();
+        let mut save = std::pin::pin!(save_auto_update(&store, false));
+        assert!(tokio::time::timeout(Duration::from_millis(75), &mut save).await.is_err());
+        drop(lock);
+        save.await.unwrap();
+        let preferences = store.preferences().unwrap();
+        assert!(!preferences.auto_update);
+        assert_eq!(preferences.generation, 1);
+    }
 
     #[tokio::test]
     async fn automatic_download_cancels_but_manual_download_remains_allowed() {
