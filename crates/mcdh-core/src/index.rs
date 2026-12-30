@@ -74,6 +74,10 @@ impl LocalIndex {
         Ok(connection)
     }
 
+    pub(crate) fn component_index(&self) -> Result<ComponentIndex> {
+        self.connection().map(ComponentIndex)
+    }
+
     pub fn try_lock_mutations(&self) -> Result<MutationGuard> {
         let process_locks = PROCESS_LOCKS.get_or_init(Mutex::default);
         {
@@ -132,13 +136,7 @@ impl LocalIndex {
     }
 
     pub fn list_sources(&self) -> Result<Vec<SourceRecord>> {
-        let connection = self.connection()?;
-        let mut statement = connection
-            .prepare("SELECT id, kind, path FROM sources ORDER BY path COLLATE NOCASE")?;
-        let sources = statement
-            .query_map([], source_from_row)?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        Ok(sources)
+        self.component_index()?.list_sources()
     }
 
     pub fn list_sources_by_kind(&self, kind: SourceKind) -> Result<Vec<SourceRecord>> {
@@ -157,58 +155,17 @@ impl LocalIndex {
     }
 
     pub fn component_id(&self, path: impl AsRef<Path>) -> Result<String> {
-        let path = normalize_path(path.as_ref())?;
-        let path_text = path.to_string_lossy().into_owned();
-        let connection = self.connection()?;
-        if let Some(id) = connection
-            .query_row(
-                "SELECT id FROM component_metadata WHERE path = ?1",
-                [&path_text],
-                |row| row.get(0),
-            )
-            .optional()?
-        {
-            return Ok(id);
-        }
-        let id = Uuid::new_v4().to_string();
-        connection.execute(
-            "INSERT INTO component_metadata (id, path) VALUES (?1, ?2)",
-            params![id, path_text],
-        )?;
-        Ok(id)
+        self.component_index()?
+            .component_id(&normalize_path(path.as_ref())?)
     }
 
     pub fn component_path(&self, id: &str) -> Result<Option<PathBuf>> {
-        Ok(self
-            .connection()?
-            .query_row(
-                "SELECT path FROM component_metadata WHERE id = ?1",
-                [id],
-                |row| row.get::<_, String>(0),
-            )
-            .optional()?
-            .map(PathBuf::from))
+        self.component_index()?.component_path(id)
     }
 
     pub(crate) fn component_export_source(&self, root: &Path) -> Result<Option<PathBuf>> {
-        let root = normalize_path(root)?;
-        let text: Option<String> = self.connection()?.query_row(
-            "SELECT settings.value FROM settings JOIN component_metadata ON settings.key = 'component_export_source:' || component_metadata.id WHERE component_metadata.path = ?1",
-            [root.to_string_lossy().as_ref()], |row| row.get(0),
-        ).optional()?;
-        let Some(text) = text else {
-            return Ok(None);
-        };
-        let relative: PathBuf = parse_jsonc(&text, "component_export_source")?;
-        if relative
-            .components()
-            .any(|part| !matches!(part, std::path::Component::Normal(_)))
-        {
-            return Err(CoreError::InvalidInput(
-                "包体位置必须为项目内的相对目录".into(),
-            ));
-        }
-        Ok(Some(root.join(relative)))
+        self.component_index()?
+            .component_export_source(&normalize_path(root)?)
     }
 
     pub(crate) fn store_component_export_source(&self, id: &str, relative: &Path) -> Result<()> {
@@ -218,19 +175,8 @@ impl LocalIndex {
     }
 
     pub fn tags(&self, path: impl AsRef<Path>) -> Result<Vec<String>> {
-        let path = normalize_path(path.as_ref())?;
-        let path_text = path.to_string_lossy().into_owned();
-        let connection = self.connection()?;
-        let tags_json: Option<String> = connection
-            .query_row(
-                "SELECT tags_json FROM component_metadata WHERE path = ?1",
-                [&path_text],
-                |row| row.get(0),
-            )
-            .optional()?;
-        tags_json
-            .map(|value| parse_jsonc(&value, &path))
-            .unwrap_or_else(|| Ok(Vec::new()))
+        self.component_index()?
+            .tags(&normalize_path(path.as_ref())?)
     }
 
     pub fn set_tags(&self, path: impl AsRef<Path>, tags: &[String]) -> Result<String> {
@@ -361,6 +307,89 @@ impl LocalIndex {
         )?;
         transaction.commit()?;
         Ok(())
+    }
+}
+
+/// One connection per scan. Paths passed here are already normalized by the caller.
+pub(crate) struct ComponentIndex(Connection);
+
+impl ComponentIndex {
+    pub(crate) fn list_sources(&self) -> Result<Vec<SourceRecord>> {
+        let mut statement = self
+            .0
+            .prepare("SELECT id, kind, path FROM sources ORDER BY path COLLATE NOCASE")?;
+        let sources = statement
+            .query_map([], source_from_row)?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(sources)
+    }
+
+    pub(crate) fn component_id(&self, path: &Path) -> Result<String> {
+        let key = path.to_string_lossy();
+        let mut lookup = self
+            .0
+            .prepare_cached("SELECT id FROM component_metadata WHERE path = ?1")?;
+        let mut find = || lookup.query_row([key.as_ref()], |row| row.get(0));
+        if let Some(id) = find().optional()? {
+            return Ok(id);
+        }
+        let id = Uuid::new_v4().to_string();
+        let inserted = self.0.prepare_cached(
+            "INSERT INTO component_metadata (id, path) VALUES (?1, ?2) ON CONFLICT(path) DO NOTHING",
+        )?.execute(params![id, key])?;
+        // A concurrent refresh may have registered the same path first.
+        if inserted == 0 {
+            return Ok(find()?);
+        }
+        Ok(id)
+    }
+
+    pub(crate) fn component_path(&self, id: &str) -> Result<Option<PathBuf>> {
+        Ok(self
+            .0
+            .query_row(
+                "SELECT path FROM component_metadata WHERE id = ?1",
+                [id],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()?
+            .map(PathBuf::from))
+    }
+
+    pub(crate) fn component_export_source(&self, root: &Path) -> Result<Option<PathBuf>> {
+        let text: Option<String> = self
+            .0
+            .prepare_cached(
+                "SELECT settings.value FROM settings JOIN component_metadata
+                 ON settings.key = 'component_export_source:' || component_metadata.id
+                 WHERE component_metadata.path = ?1",
+            )?
+            .query_row([root.to_string_lossy().as_ref()], |row| row.get(0))
+            .optional()?;
+        let Some(text) = text else {
+            return Ok(None);
+        };
+        let relative: PathBuf = parse_jsonc(&text, "component_export_source")?;
+        if relative
+            .components()
+            .any(|part| !matches!(part, std::path::Component::Normal(_)))
+        {
+            return Err(CoreError::InvalidInput(
+                "包体位置必须为项目内的相对目录".into(),
+            ));
+        }
+        Ok(Some(root.join(relative)))
+    }
+
+    pub(crate) fn tags(&self, path: &Path) -> Result<Vec<String>> {
+        let tags_json: Option<String> = self
+            .0
+            .prepare_cached("SELECT tags_json FROM component_metadata WHERE path = ?1")?
+            .query_row([path.to_string_lossy().as_ref()], |row| row.get(0))
+            .optional()?;
+        tags_json
+            .map(|value| parse_jsonc(&value, path))
+            .unwrap_or_else(|| Ok(Vec::new()))
     }
 }
 

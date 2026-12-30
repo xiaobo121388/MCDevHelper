@@ -607,7 +607,7 @@ impl ComponentService {
     }
 
     pub fn set_component_tags(&self, request: &SetComponentTagsRequest) -> Result<OperationResult> {
-        let component = self.discovery.get_indexed(&request.component_id)?;
+        let component = self.discovery.get_indexed_metadata(&request.component_id)?;
         self.set_component_metadata(&SetComponentMetadataRequest {
             component_id: request.component_id.clone(),
             display_name: component.name,
@@ -621,7 +621,7 @@ impl ComponentService {
         request: &SetComponentMetadataRequest,
     ) -> Result<OperationResult> {
         let _guard = self.index.try_lock_mutations()?;
-        let component = self.discovery.get_indexed(&request.component_id)?;
+        let component = self.discovery.get_indexed_metadata(&request.component_id)?;
         let metadata = normalized_metadata(&request.display_name, &request.tags, request.favorite)?;
         read_component_metadata(&component.path)?;
         let mut modified_files = Vec::new();
@@ -770,6 +770,9 @@ impl ComponentService {
     }
 
     fn find_component(&self, id: &str) -> Result<ComponentSummary> {
+        if self.mcs_work_roots.is_none() {
+            return self.discovery.get(id);
+        }
         self.current_components()?
             .into_iter()
             .find(|component| component.id == id)

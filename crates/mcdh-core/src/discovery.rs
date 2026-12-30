@@ -7,6 +7,7 @@ use serde_json::Value;
 use uuid::Uuid;
 use walkdir::WalkDir;
 
+use crate::index::ComponentIndex;
 use crate::json::parse_jsonc;
 use crate::metadata::{metadata_path, read_component_metadata};
 use crate::path_utils::canonicalize;
@@ -33,12 +34,17 @@ impl DiscoveryService {
     }
 
     pub fn refresh(&self) -> Result<DiscoveryResult> {
+        self.refresh_metadata().map(with_sizes)
+    }
+
+    /// Discover and validate components without enumerating files for their sizes.
+    pub fn refresh_metadata(&self) -> Result<DiscoveryResult> {
         self.ensure_initial_mcs_sources()?;
         self.refresh_internal(None)
     }
 
     pub fn refresh_with_mcs_work_roots(&self, work_roots: &[PathBuf]) -> Result<DiscoveryResult> {
-        self.refresh_internal(Some(work_roots))
+        self.refresh_internal(Some(work_roots)).map(with_sizes)
     }
 
     pub fn rescan_mcs_sources(&self) -> Result<Vec<SourceRecord>> {
@@ -79,13 +85,14 @@ impl DiscoveryService {
     }
 
     fn refresh_internal(&self, work_roots: Option<&[PathBuf]>) -> Result<DiscoveryResult> {
+        let scanner = self.scanner()?;
         let mut components = Vec::new();
         let mut sources = Vec::new();
         let mut warnings = Vec::new();
         let mut visited = HashSet::new();
 
         if let Some(work_roots) = work_roots {
-            self.scan_mcs(
+            scanner.scan_mcs(
                 work_roots,
                 &mut components,
                 &mut sources,
@@ -94,10 +101,10 @@ impl DiscoveryService {
             );
         }
 
-        for source in self.index.list_sources()? {
+        for source in scanner.index.list_sources()? {
             sources.push(source.clone());
             match source.kind {
-                SourceKind::Single => self.inspect_and_push(
+                SourceKind::Single => scanner.inspect_and_push(
                     &source.path,
                     ComponentOrigin::Single {
                         source_id: source.id.clone(),
@@ -110,7 +117,7 @@ impl DiscoveryService {
                 SourceKind::Library => match child_directories(&source.path) {
                     Ok(children) => {
                         for child in children {
-                            self.inspect_and_push(
+                            scanner.inspect_and_push(
                                 &child,
                                 ComponentOrigin::Library {
                                     source_id: source.id.clone(),
@@ -126,7 +133,7 @@ impl DiscoveryService {
                 },
                 SourceKind::McsAuto => {
                     if work_roots.is_none() && std::env::var_os("MCDH_DISABLE_MCS_SCAN").is_none() {
-                        self.scan_mcs_category(
+                        scanner.scan_mcs_category(
                             &source.path,
                             &mut components,
                             &mut warnings,
@@ -153,10 +160,11 @@ impl DiscoveryService {
     }
 
     pub fn get(&self, id: &str) -> Result<ComponentSummary> {
-        self.refresh()?
+        self.refresh_metadata()?
             .components
             .into_iter()
             .find(|component| component.id == id)
+            .map(with_size)
             .ok_or_else(|| CoreError::InvalidInput(format!("找不到组件 ID：{id}")))
     }
 
@@ -166,23 +174,35 @@ impl DiscoveryService {
 
     /// Validate the indexed component and read its manifests without walking its contents.
     pub fn get_indexed_metadata(&self, id: &str) -> Result<ComponentSummary> {
-        let path = self
+        let scanner = self.scanner()?;
+        let path = scanner
             .index
             .component_path(id)?
             .ok_or_else(|| CoreError::InvalidInput(format!("找不到组件 ID：{id}")))?;
         let path = canonicalize(&path)?;
-        self.inspect_indexed_path(&path, false)
+        self.inspect_indexed_path(&scanner, &path, false)
     }
 
     pub(crate) fn register_component(&self, path: &Path) -> Result<ComponentSummary> {
-        self.inspect_indexed_path(&canonicalize(path)?, true)
+        self.inspect_indexed_path(&self.scanner()?, &canonicalize(path)?, true)
             .map(with_size)
     }
 
-    fn inspect_indexed_path(&self, path: &Path, register: bool) -> Result<ComponentSummary> {
+    fn scanner(&self) -> Result<Scanner> {
+        Ok(Scanner {
+            index: self.index.component_index()?,
+        })
+    }
+
+    fn inspect_indexed_path(
+        &self,
+        scanner: &Scanner,
+        path: &Path,
+        register: bool,
+    ) -> Result<ComponentSummary> {
         let target_key = path_key(path);
 
-        for source in self.index.list_sources()? {
+        for source in scanner.index.list_sources()? {
             let source_key = path_key(&source.path);
             let direct_child = path
                 .parent()
@@ -211,7 +231,7 @@ impl DiscoveryService {
                 ),
             };
             if matches {
-                return self.inspect(path, origin, context, None);
+                return scanner.inspect(path, origin, context, None);
             }
         }
 
@@ -221,7 +241,7 @@ impl DiscoveryService {
             if register {
                 self.index.add_source(SourceKind::McsAuto, category_path)?;
             }
-            return self.inspect(
+            return scanner.inspect(
                 path,
                 ComponentOrigin::Mcs {
                     source_path: category_path.to_path_buf(),
@@ -233,7 +253,7 @@ impl DiscoveryService {
 
         if register {
             let source = self.index.add_source(SourceKind::Single, path)?;
-            return self.inspect(
+            return scanner.inspect(
                 path,
                 ComponentOrigin::Single {
                     source_id: source.id,
@@ -250,8 +270,9 @@ impl DiscoveryService {
     }
 
     pub(crate) fn manifest_uuids(&self) -> Result<HashSet<String>> {
+        let scanner = self.scanner()?;
         let mut ids = HashSet::new();
-        for source in self.index.list_sources()? {
+        for source in scanner.index.list_sources()? {
             let roots = match source.kind {
                 SourceKind::Single => vec![source.path],
                 SourceKind::Library | SourceKind::McsAuto => {
@@ -259,7 +280,10 @@ impl DiscoveryService {
                 }
             };
             for root in roots {
-                if let Ok(paths) = component_manifest_paths(&self.index, &root) {
+                if let Ok(root) = canonicalize(&root)
+                    && let Ok(export_source) = scanner.index.component_export_source(&root)
+                    && let Ok(paths) = component_manifest_paths(&root, export_source.as_deref())
+                {
                     for path in paths {
                         if let Ok(manifest) = read_manifest(&path)
                             && let Some(uuid) = manifest.header_uuid
@@ -272,7 +296,13 @@ impl DiscoveryService {
         }
         Ok(ids)
     }
+}
 
+struct Scanner {
+    index: ComponentIndex,
+}
+
+impl Scanner {
     fn scan_mcs(
         &self,
         work_roots: &[PathBuf],
@@ -396,7 +426,7 @@ impl DiscoveryService {
         }
         let is_single = matches!(origin_kind(&origin), SourceKind::Single);
         match self.inspect(&canonical, origin, mcs_context, Some(warnings)) {
-            Ok(component) => components.push(with_size(component)),
+            Ok(component) => components.push(component),
             Err(CoreError::InvalidComponent(_)) => {
                 if is_single {
                     warnings.push(DiscoveryWarning {
@@ -429,7 +459,8 @@ impl DiscoveryService {
             }
         };
         let work_config = read_optional_json(&path.join("work.mcscfg"))?;
-        let manifest_paths = component_manifest_paths(&self.index, path)?;
+        let export_source = self.index.component_export_source(path)?;
+        let manifest_paths = component_manifest_paths(path, export_source.as_deref())?;
         let mut manifests = manifest_paths
             .iter()
             .map(|manifest_path| read_manifest(manifest_path))
@@ -470,10 +501,7 @@ impl DiscoveryService {
             .filter(|name| !name.trim().is_empty())
             .map(ToOwned::to_owned)
             .or_else(|| {
-                self.index
-                    .component_export_source(path)
-                    .ok()
-                    .flatten()
+                export_source
                     .filter(|source| source != path)
                     .map(|_| file_name(path))
             })
@@ -624,7 +652,7 @@ fn child_directories(path: &Path) -> Result<Vec<PathBuf>> {
                 .map(|_| entry.path())
         })
         .collect::<Vec<_>>();
-    children.sort_by_key(|child| path_key(child));
+    children.sort_by_cached_key(|child| path_key(child));
     Ok(children)
 }
 
@@ -640,6 +668,13 @@ fn parse_mcs_time(value: &str) -> Option<DateTime<Utc>> {
         }
     }
     None
+}
+
+fn with_sizes(mut result: DiscoveryResult) -> DiscoveryResult {
+    for component in &mut result.components {
+        component.size_bytes = Some(directory_size(&component.path));
+    }
+    result
 }
 
 fn with_size(mut component: ComponentSummary) -> ComponentSummary {
@@ -688,9 +723,9 @@ fn find_manifest_paths(root: &Path) -> Result<Vec<PathBuf>> {
     Ok(paths)
 }
 
-fn component_manifest_paths(index: &LocalIndex, root: &Path) -> Result<Vec<PathBuf>> {
-    if let Some(source) = index.component_export_source(root)?
-        && let Ok(source) = canonicalize(&source)
+fn component_manifest_paths(root: &Path, export_source: Option<&Path>) -> Result<Vec<PathBuf>> {
+    if let Some(source) = export_source
+        && let Ok(source) = canonicalize(source)
         && source.starts_with(root)
     {
         return find_manifest_paths(&source);
@@ -1078,6 +1113,46 @@ mod tests {
         );
         assert_eq!(result.warnings.len(), 1);
         assert!(result.warnings[0].message.contains("JSON"));
+    }
+
+    #[test]
+    fn metadata_refresh_matches_full_discovery_and_reads_external_changes() {
+        let temp = tempfile::tempdir().unwrap();
+        let index = LocalIndex::open(temp.path().join("state/db")).unwrap();
+        index.set_setting("mcs_initial_scan_done", "true").unwrap();
+        let library = temp.path().join("library");
+        let root = library.join("project");
+        let pack = root.join("src/BP/manifest.json");
+        write_json(&pack, manifest("Pack", "data"));
+        write_json(
+            &library.join("other/manifest.json"),
+            manifest("Other", "resources"),
+        );
+        fs::write(root.join(".mcdh.json"), "{broken").unwrap();
+        let id = index.set_tags(&root, &["legacy".into()]).unwrap();
+        index
+            .store_component_export_source(&id, Path::new("src"))
+            .unwrap();
+        index.add_source(SourceKind::Library, &library).unwrap();
+        let service = DiscoveryService::new(index);
+
+        let fast = service.refresh_metadata().unwrap();
+        let mut full = service.refresh().unwrap();
+        assert_eq!(fast.components.len(), 2);
+        assert_eq!(fast.warnings.len(), 1);
+        for component in &mut full.components {
+            assert!(component.size_bytes.take().unwrap() > 0);
+        }
+        assert_eq!(fast, full);
+        let project = fast.components.iter().find(|c| c.id == id).unwrap();
+        assert_eq!(project.name, "project");
+        assert_eq!(project.tags, ["legacy"]);
+        assert_eq!(project.manifests[0].name.as_deref(), Some("Pack"));
+
+        write_json(&pack, manifest("Changed", "data"));
+        let updated = service.refresh_metadata().unwrap();
+        let project = updated.components.iter().find(|c| c.id == id).unwrap();
+        assert_eq!(project.manifests[0].name.as_deref(), Some("Changed"));
     }
 
     #[test]
