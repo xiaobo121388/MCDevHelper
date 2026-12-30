@@ -12,7 +12,7 @@ describe("releaseNotesFor", () => {
   it("provides release notes for the packaged version", () => {
     const notes = releaseNotesFor(version);
     expect(notes.length).toBeGreaterThan(1);
-    for (const topic of ["无模组", "主菜单", "多开", "隔离", "ZIP", "1.6.5", "版本清单", "打包导出"]) {
+    for (const topic of ["刷新", "搜索", "大小排序", "后台", "MCDK", "游戏版本", "皮肤库", "自动更新"]) {
       expect(notes.some((note) => note.includes(topic))).toBe(true);
     }
     expect(new Set(notes).size).toBe(notes.length);
@@ -41,6 +41,9 @@ describe("releaseNotesFor", () => {
   });
 
   it("preserves historical notes and handles unknown versions", () => {
+    for (const topic of ["无模组", "主菜单", "多开", "隔离", "ZIP", "1.6.5", "版本清单", "打包导出"]) {
+      expect(releaseNotesFor("1.6.0").some((note) => note.includes(topic))).toBe(true);
+    }
     for (const topic of ["配置详情", "游戏版本", "按键", "皮肤", "独立窗口", "MCP", "只读"]) {
       expect(releaseNotesFor("1.5.0").some((note) => note.includes(topic))).toBe(true);
     }
